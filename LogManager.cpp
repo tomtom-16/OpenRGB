@@ -92,16 +92,15 @@ LogManager* LogManager::get()
 \*---------------------------------------------------------*/
 void LogManager::RegisterLogManagerCallback(LogManagerCallback new_callback, void * new_callback_arg)
 {
-    LogManagerCallbackMutex.lock();
+    std::unique_lock<std::mutex> lock(LogManagerCallbackMutex);
 
     for(std::size_t idx = 0; idx < LogManagerCallbacks.size(); idx++)
     {
         if(LogManagerCallbacks[idx] == new_callback && LogManagerCallbackArgs[idx] == new_callback_arg)
         {
-            LogManagerCallbackMutex.unlock();
-
-            LOG_TRACE("[%s] Tried to register an already registered LogManager callback, skipping.  Total callbacks registered: %d", LOGMANAGER, LogManagerCallbacks.size());
-
+            const std::size_t count = LogManagerCallbacks.size();
+            lock.unlock();
+            LOG_TRACE("[%s] Tried to register an already registered LogManager callback, skipping.  Total callbacks registered: %zu", LOGMANAGER, count);
             return;
         }
     }
@@ -109,14 +108,14 @@ void LogManager::RegisterLogManagerCallback(LogManagerCallback new_callback, voi
     LogManagerCallbacks.push_back(new_callback);
     LogManagerCallbackArgs.push_back(new_callback_arg);
 
-    LogManagerCallbackMutex.unlock();
-
-    LOG_TRACE("[%s] Registered LogManager callback.  Total callbacks registered: %d", LOGMANAGER, LogManagerCallbacks.size());
+    const std::size_t count = LogManagerCallbacks.size();
+    lock.unlock();
+    LOG_TRACE("[%s] Registered LogManager callback.  Total callbacks registered: %zu", LOGMANAGER, count);
 }
 
 void LogManager::UnregisterLogManagerCallback(LogManagerCallback callback, void * callback_arg)
 {
-    LogManagerCallbackMutex.lock();
+    std::unique_lock<std::mutex> lock(LogManagerCallbackMutex);
 
     for(std::size_t idx = 0; idx < LogManagerCallbacks.size(); idx++)
     {
@@ -124,12 +123,13 @@ void LogManager::UnregisterLogManagerCallback(LogManagerCallback callback, void 
         {
             LogManagerCallbacks.erase(LogManagerCallbacks.begin() + idx);
             LogManagerCallbackArgs.erase(LogManagerCallbackArgs.begin() + idx);
+            break;
         }
     }
 
-    LogManagerCallbackMutex.unlock();
-
-    LOG_TRACE("[%s] Unregistered LogManager callback.  Total callbacks registered: %d", LOGMANAGER, LogManagerCallbackArgs.size());
+    const std::size_t count = LogManagerCallbacks.size();
+    lock.unlock();
+    LOG_TRACE("[%s] Unregistered LogManager callback.  Total callbacks registered: %zu", LOGMANAGER, count);
 }
 
 /*---------------------------------------------------------*\
@@ -349,18 +349,13 @@ void LogManager::LogEntry_message(PLogMessage message)
     | If this is a dialog message, call the dialog show     |
     | callback                                              |
     \*-----------------------------------------------------*/
-    if(message->level == LL_DIALOG)
     {
+        std::lock_guard<std::mutex> lock(LogManagerCallbackMutex);
+        const unsigned int reason = message->level == LL_DIALOG ? LOGMANAGER_UPDATE_REASON_SHOW_DIALOG
+                                                                : LOGMANAGER_UPDATE_REASON_LOG_ENTRY;
         for(std::size_t idx = 0; idx < LogManagerCallbacks.size(); idx++)
         {
-            LogManagerCallbacks[idx](LogManagerCallbackArgs[idx], LOGMANAGER_UPDATE_REASON_SHOW_DIALOG, message);
-        }
-    }
-    else
-    {
-        for(std::size_t idx = 0; idx < LogManagerCallbacks.size(); idx++)
-        {
-            LogManagerCallbacks[idx](LogManagerCallbackArgs[idx], LOGMANAGER_UPDATE_REASON_LOG_ENTRY, message);
+            LogManagerCallbacks[idx](LogManagerCallbackArgs[idx], reason, message);
         }
     }
 

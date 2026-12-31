@@ -16,6 +16,7 @@
 #include <cwchar>
 #include <csignal>
 #include <fstream>
+#include <future>
 #include <sys/resource.h>
 #include <arpa/inet.h>
 #include <unistd.h>
@@ -38,6 +39,7 @@
 #include "AsusAuraMainboardController.h"
 #include "DetectionManager.h"
 #include "DeviceView.h"
+#include "LogManager.h"
 #include "NetworkProtocol.h"
 #include "NetworkClient.h"
 #include "NetworkServer.h"
@@ -46,6 +48,7 @@
 #include "OpenRGBDialog.h"
 #include "OpenRGBPluginContainer.h"
 #include "OpenRGBZoneEditorDialog.h"
+#include "OpenRGBServerInfoPage.h"
 #include "ProfileManager.h"
 #include "ResourceManager.h"
 #include "RGBController_AsusAuraMainboard.h"
@@ -997,9 +1000,10 @@ static void TestProfileSaveAcknowledgement()
     SettingsManager settings;
     settings.LoadSettings(root / "settings.json");
 
+    const unsigned short port = AvailableLoopbackPort();
     NetworkServer server;
     server.SetHost("127.0.0.1");
-    server.SetPort(AvailableLoopbackPort());
+    server.SetPort(port);
     server.SetProfileManager(&profiles);
     server.SetSettingsManager(&settings);
     server.StartServer();
@@ -1148,6 +1152,140 @@ static void TestProfileModes()
     Require(board->GetActiveMode() == int(direct), "MODE-001 retain current mode with an empty saved catalog");
 }
 
+class MetaCallCounter : public QObject
+{
+public:
+    int count = 0;
+
+protected:
+    bool eventFilter(QObject*, QEvent* event) override
+    {
+        if(event->type() == QEvent::MetaCall)
+        {
+            ++count;
+            return(true);
+        }
+        return(false);
+    }
+};
+
+static void TestLogSubscriptionLifetime()
+{
+    auto emit_dialog = []()
+    {
+        std::thread producer([]() { LOG_DIALOG("[THREAD-003] simulated dialog notification"); });
+        producer.join();
+    };
+
+    for(int cycle = 0; cycle < 3; cycle++)
+    {
+        MetaCallCounter counter;
+        auto window = std::make_unique<OpenRGBDialog>();
+        QCoreApplication::sendPostedEvents(window.get(), QEvent::MetaCall);
+        window->installEventFilter(&counter);
+        emit_dialog();
+        QCoreApplication::sendPostedEvents(window.get(), QEvent::MetaCall);
+        Require(counter.count == 1, "THREAD-003 log posts once to the live window");
+        emit_dialog();
+        window.reset();
+        emit_dialog();
+        FlushEvents();
+    }
+}
+
+static void TestLogSubscriptionInFlight()
+{
+    struct LogBarrier
+    {
+        std::promise<void> entered;
+        std::shared_future<void> release;
+    };
+    std::promise<void> release;
+    LogBarrier barrier{std::promise<void>(), release.get_future().share()};
+    auto callback = +[](void* data, unsigned int, PLogMessage message)
+    {
+        if(message->level == LL_DIALOG)
+        {
+            auto* state = static_cast<LogBarrier*>(data);
+            state->entered.set_value();
+            state->release.wait();
+        }
+    };
+    LogManager::get()->RegisterLogManagerCallback(callback, &barrier);
+    auto entered = barrier.entered.get_future();
+    std::thread producer([]() { LOG_DIALOG("[THREAD-003] in-flight simulated notification"); });
+    entered.wait();
+
+    std::promise<void> removing;
+    auto started = removing.get_future();
+    auto removal = std::async(std::launch::async, [&]()
+    {
+        removing.set_value();
+        LogManager::get()->UnregisterLogManagerCallback(callback, &barrier);
+    });
+    started.wait();
+    const auto status = removal.wait_for(std::chrono::milliseconds(30));
+    release.set_value();
+    producer.join();
+    removal.get();
+    Require(status == std::future_status::timeout, "THREAD-003 withdrawal waits for active log callback");
+}
+
+static void TestServerSubscriptionLifetime()
+{
+    ResourceManager* manager = ResourceManager::get();
+    if(!manager->GetServer())
+    {
+        manager->InitializeServer();
+    }
+    NetworkServer* server = manager->GetServer();
+
+    for(int cycle = 0; cycle < 3; cycle++)
+    {
+        server->SetHost("127.0.0.1");
+        server->SetPort(AvailableLoopbackPort());
+        MetaCallCounter counter;
+        auto page = std::make_unique<OpenRGBServerInfoPage>();
+        page->installEventFilter(&counter);
+        server->StartServer();
+        for(int attempt = 0; attempt < 400 && counter.count == 0; attempt++)
+        {
+            QCoreApplication::sendPostedEvents(page.get(), QEvent::MetaCall);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        Require(server->GetListening() && counter.count == 1, "THREAD-003 listening notification goes to the live page once");
+        struct ListeningStop
+        {
+            NetworkServer* server;
+            std::promise<void> stopped;
+        } listener{server, std::promise<void>()};
+        auto stopped = listener.stopped.get_future();
+        server->RegisterServerListeningChangeCallback(+[](void* data)
+        {
+            auto* state = static_cast<ListeningStop*>(data);
+            if(!state->server->GetListening())
+            {
+                state->stopped.set_value();
+            }
+        }, &listener);
+
+        page.reset();
+        std::thread producer([server]() { server->StopServer(); });
+        producer.join();
+        const auto status = stopped.wait_for(std::chrono::seconds(3));
+        server->UnregisterInfoChangeCallbacks(&listener);
+        Require(status == std::future_status::ready, "THREAD-003 loopback listener stopped");
+        MetaCallCounter after_stop;
+        OpenRGBServerInfoPage recreated;
+        recreated.installEventFilter(&after_stop);
+        std::thread offline_producer([server]() { server->StopServer(); });
+        offline_producer.join();
+        QCoreApplication::sendPostedEvents(&recreated, QEvent::MetaCall);
+        Require(after_stop.count == 1, "THREAD-003 client-info notification goes to the recreated page once");
+        FlushEvents();
+    }
+}
+
 int main(int argc, char** argv)
 {
     QTemporaryDir directory;
@@ -1193,6 +1331,17 @@ int main(int argc, char** argv)
             TestProfileModes();
             return(0);
         }
+        if(argc == 2 && std::strcmp(argv[1], "THREAD-003-LOG") == 0)
+        {
+            TestLogSubscriptionLifetime();
+            return(0);
+        }
+        if(argc == 2 && std::strcmp(argv[1], "THREAD-003-SERVER") == 0)
+        {
+            TestServerSubscriptionLifetime();
+            std::puts("PASS THREAD-003 server listening and client-info subscription lifetime");
+            return(0);
+        }
         TestHIDInitialization();
         std::puts("PASS D1/D2 Aura HID initialization and mapping");
         TestSizesAndPersistence();
@@ -1214,6 +1363,9 @@ int main(int argc, char** argv)
         TestSegmentRemoval();
         TestSegmentCancellation();
         std::puts("PASS UI-001/UI-002 segment removal and cancellation");
+        TestLogSubscriptionLifetime();
+        TestLogSubscriptionInFlight();
+        std::puts("PASS THREAD-003 queued log callback lifetime");
         Require(opened == closed, "All simulation handles have been closed");
     }
     catch(const std::exception& error)

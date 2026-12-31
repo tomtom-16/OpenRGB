@@ -510,6 +510,8 @@ OpenRGBDialog::OpenRGBDialog(QWidget *parent) : QMainWindow(parent), ui(new Ui::
 
 OpenRGBDialog::~OpenRGBDialog()
 {
+    LogManager::get()->UnregisterLogManagerCallback(OpenRGBDialogLogManagerCallback, this);
+
     /*-----------------------------------------------------*\
     | Unregister resource manager callbacks                 |
     \*-----------------------------------------------------*/

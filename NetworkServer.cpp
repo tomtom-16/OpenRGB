@@ -9,6 +9,7 @@
 |   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
+#include <algorithm>
 #include <cstring>
 #include <queue>
 #include "i2c_smbus.h"
@@ -411,14 +412,31 @@ void NetworkServer::SignalResourceManagerUpdate(unsigned int update_reason)
 
 void NetworkServer::RegisterClientInfoChangeCallback(NetServerCallback new_callback, void* new_callback_arg)
 {
-    ClientInfoChangeCallbacks.push_back(new_callback);
-    ClientInfoChangeCallbackArgs.push_back(new_callback_arg);
+    std::lock_guard<std::mutex> lock(ClientInfoChangeMutex);
+    ClientInfoChangeCallbacks.emplace_back(new_callback, new_callback_arg);
 }
 
 void NetworkServer::RegisterServerListeningChangeCallback(NetServerCallback new_callback, void* new_callback_arg)
 {
-    ServerListeningChangeCallbacks.push_back(new_callback);
-    ServerListeningChangeCallbackArgs.push_back(new_callback_arg);
+    std::lock_guard<std::mutex> lock(ServerListeningChangeMutex);
+    ServerListeningChangeCallbacks.emplace_back(new_callback, new_callback_arg);
+}
+
+void NetworkServer::UnregisterInfoChangeCallbacks(void* callback_arg)
+{
+    const auto matches_receiver = [callback_arg](const auto& callback) { return(callback.second == callback_arg); };
+
+    {
+        std::lock_guard<std::mutex> lock(ClientInfoChangeMutex);
+        ClientInfoChangeCallbacks.erase(std::remove_if(ClientInfoChangeCallbacks.begin(), ClientInfoChangeCallbacks.end(), matches_receiver),
+                                        ClientInfoChangeCallbacks.end());
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(ServerListeningChangeMutex);
+        ServerListeningChangeCallbacks.erase(std::remove_if(ServerListeningChangeCallbacks.begin(), ServerListeningChangeCallbacks.end(), matches_receiver),
+                                             ServerListeningChangeCallbacks.end());
+    }
 }
 
 /*---------------------------------------------------------*\
@@ -860,17 +878,15 @@ void NetworkServer::SignalActiveProfileChanged()
 
 void NetworkServer::SignalClientInfoChanged()
 {
-    ClientInfoChangeMutex.lock();
+    std::lock_guard<std::mutex> lock(ClientInfoChangeMutex);
 
     /*-----------------------------------------------------*\
     | Client info has changed, call the callbacks           |
     \*-----------------------------------------------------*/
-    for(unsigned int callback_idx = 0; callback_idx < ClientInfoChangeCallbacks.size(); callback_idx++)
+    for(const auto& callback : ClientInfoChangeCallbacks)
     {
-        ClientInfoChangeCallbacks[callback_idx](ClientInfoChangeCallbackArgs[callback_idx]);
+        callback.first(callback.second);
     }
-
-    ClientInfoChangeMutex.unlock();
 }
 
 void NetworkServer::SignalDetectionCompleted()
@@ -945,17 +961,15 @@ void NetworkServer::SignalProfileListUpdated()
 
 void NetworkServer::SignalServerListeningChanged()
 {
-    ServerListeningChangeMutex.lock();
+    std::lock_guard<std::mutex> lock(ServerListeningChangeMutex);
 
     /*-----------------------------------------------------*\
     | Server state has changed, call the callbacks          |
     \*-----------------------------------------------------*/
-    for(unsigned int callback_idx = 0; callback_idx < ServerListeningChangeCallbacks.size(); callback_idx++)
+    for(const auto& callback : ServerListeningChangeCallbacks)
     {
-        ServerListeningChangeCallbacks[callback_idx](ServerListeningChangeCallbackArgs[callback_idx]);
+        callback.first(callback.second);
     }
-
-    ServerListeningChangeMutex.unlock();
 }
 
 /*---------------------------------------------------------*\

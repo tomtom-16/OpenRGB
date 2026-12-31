@@ -36,6 +36,11 @@ OpenRGBServerInfoPage::OpenRGBServerInfoPage(QWidget *parent) :
 
 OpenRGBServerInfoPage::~OpenRGBServerInfoPage()
 {
+    if(network_server)
+    {
+        network_server->UnregisterInfoChangeCallbacks(this);
+    }
+
     delete ui;
 }
 

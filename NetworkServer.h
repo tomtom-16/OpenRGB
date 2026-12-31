@@ -135,6 +135,7 @@ public:
     \*-----------------------------------------------------*/
     void                                RegisterClientInfoChangeCallback(NetServerCallback, void* new_callback_arg);
     void                                RegisterServerListeningChangeCallback(NetServerCallback, void* new_callback_arg);
+    void                                UnregisterInfoChangeCallbacks(void* callback_arg);
 
     /*-----------------------------------------------------*\
     | Functions for forwarding callback sigals over network |
@@ -211,15 +212,13 @@ private:
     | Client information change callbacks                   |
     \*-----------------------------------------------------*/
     std::mutex                          ClientInfoChangeMutex;
-    std::vector<NetServerCallback>      ClientInfoChangeCallbacks;
-    std::vector<void*>                  ClientInfoChangeCallbackArgs;
+    std::vector<std::pair<NetServerCallback, void*>> ClientInfoChangeCallbacks;
 
     /*-----------------------------------------------------*\
     | Server listening change callbacks                     |
     \*-----------------------------------------------------*/
     std::mutex                          ServerListeningChangeMutex;
-    std::vector<NetServerCallback>      ServerListeningChangeCallbacks;
-    std::vector<void*>                  ServerListeningChangeCallbackArgs;
+    std::vector<std::pair<NetServerCallback, void*>> ServerListeningChangeCallbacks;
 
     /*-----------------------------------------------------*\
     | Pointers to components that integrate with server     |
