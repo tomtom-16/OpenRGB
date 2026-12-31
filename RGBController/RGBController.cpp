@@ -13,6 +13,7 @@
 #include <mutex>
 #include <thread>
 #include "LogManager.h"
+#include "RGBController_AsusAuraUSB.h"
 #include "RGBController.h"
 #include "StringUtils.h"
 
@@ -231,7 +232,7 @@ void RGBController::SetHidden(bool hidden)
 \*---------------------------------------------------------*/
 zone RGBController::GetZone(unsigned int zone_idx)
 {
-    zone zone_copy;
+    zone zone_copy = {};
 
     AccessMutex.lock_shared();
     if(zone_idx < zones.size())
@@ -2219,9 +2220,63 @@ void RGBController::AddSegment(int zone, segment new_segment)
     }
 }
 
+unsigned int RGBController::GetSharedAddressableLEDLimit() const
+{
+    const RGBController_AuraUSB* aura = dynamic_cast<const RGBController_AuraUSB*>(this);
+    return(aura ? aura->GetSharedAddressableLEDLimit() : 0);
+}
+
+unsigned int RGBController::GetZoneSizeLimitLocked(unsigned int zone_idx) const
+{
+    if(zone_idx >= zones.size())
+    {
+        return(0);
+    }
+
+    unsigned int shared_limit = GetSharedAddressableLEDLimit();
+    if(shared_limit == 0 || !(zones[zone_idx].flags & ZONE_FLAG_MANUALLY_CONFIGURABLE_SIZE))
+    {
+        return(zones[zone_idx].leds_max);
+    }
+
+    for(unsigned int other = 0; other < zones.size(); other++)
+    {
+        if(other != zone_idx && (zones[other].flags & ZONE_FLAG_MANUALLY_CONFIGURABLE_SIZE))
+        {
+            shared_limit -= std::min(shared_limit, zones[other].leds_count);
+        }
+    }
+
+    return(std::min(zones[zone_idx].leds_max, shared_limit));
+}
+
+unsigned int RGBController::GetZoneSizeLimit(unsigned int zone_idx)
+{
+    std::shared_lock<std::shared_mutex> lock(AccessMutex);
+    return(GetZoneSizeLimitLocked(zone_idx));
+}
+
 void RGBController::ConfigureZone(int zone_idx, zone new_zone)
 {
-    AccessMutex.lock();
+    std::unique_lock<std::shared_mutex> lock(AccessMutex);
+
+    if((std::size_t)zone_idx >= zones.size())
+    {
+        LOG_WARNING("[RGBController] %s: Invalid zone index %d", name.c_str(), zone_idx);
+        return;
+    }
+
+    if(GetSharedAddressableLEDLimit() && (new_zone.flags & ZONE_FLAG_MANUALLY_CONFIGURED_SIZE))
+    {
+        unsigned int limit = GetZoneSizeLimitLocked(zone_idx);
+        if(new_zone.leds_count < zones[zone_idx].leds_min || new_zone.leds_count > limit)
+        {
+            LOG_WARNING("[RGBController] %s: Rejected zone %d size %u (allowed %u-%u, shared ARGB limit %u)",
+                        name.c_str(), zone_idx, new_zone.leds_count, zones[zone_idx].leds_min,
+                        limit, GetSharedAddressableLEDLimit());
+            return;
+        }
+    }
 
     if(new_zone.flags & ZONE_FLAG_MANUALLY_CONFIGURED_SIZE)
     {
@@ -2284,28 +2339,32 @@ void RGBController::ConfigureZone(int zone_idx, zone new_zone)
         zones[zone_idx].flags          &= ~ZONE_FLAG_MANUALLY_CONFIGURED_DEVICE_SPECIFIC;
     }
 
-    DeviceMutex.lock();
-    DeviceConfigureZone(zone_idx);
-    DeviceMutex.unlock();
+    {
+        std::lock_guard<std::mutex> device_lock(DeviceMutex);
+        DeviceConfigureZone(zone_idx);
+    }
 
-    AccessMutex.unlock();
+    lock.unlock();
 
     SignalUpdate(RGBCONTROLLER_UPDATE_REASON_CONFIGUREZONE);
 }
 
 void RGBController::ResizeZone(int zone_idx, int new_size)
 {
-    if((std::size_t)zone_idx < zones.size())
+    zone new_zone = GetZone(zone_idx);
+
+    if(new_zone.flags & (ZONE_FLAG_MANUALLY_CONFIGURABLE_SIZE | ZONE_FLAG_MANUALLY_CONFIGURABLE_SIZE_EFFECTS_ONLY))
     {
-        if(zones[zone_idx].flags & (ZONE_FLAG_MANUALLY_CONFIGURABLE_SIZE | ZONE_FLAG_MANUALLY_CONFIGURABLE_SIZE_EFFECTS_ONLY))
+        if(new_size < 0 && GetSharedAddressableLEDLimit())
         {
-            zone new_zone           = zones[zone_idx];
-
-            new_zone.leds_count     = new_size;
-            new_zone.flags         |= ZONE_FLAG_MANUALLY_CONFIGURED_SIZE;
-
-            ConfigureZone(zone_idx, new_zone);
+            LOG_WARNING("[RGBController] %s: Rejected negative size %d for zone %d", name.c_str(), new_size, zone_idx);
+            return;
         }
+
+        new_zone.leds_count     = new_size;
+        new_zone.flags         |= ZONE_FLAG_MANUALLY_CONFIGURED_SIZE;
+
+        ConfigureZone(zone_idx, new_zone);
     }
 }
 

@@ -19,7 +19,7 @@
 class RGBController_AsusROGStrixLC : public RGBController
 {
 public:
-    RGBController_AsusROGStrixLC(AsusROGStrixLCController* controller_ptr);
+    RGBController_AsusROGStrixLC(std::unique_ptr<AsusROGStrixLCController> controller_ptr);
     ~RGBController_AsusROGStrixLC();
 
     void                SetupZones();
@@ -33,5 +33,5 @@ private:
     int                 GetDeviceMode();
     int                 GetLED_Zone(int led_idx);
 
-    AsusROGStrixLCController* controller;
+    std::unique_ptr<AsusROGStrixLCController> controller;
 };

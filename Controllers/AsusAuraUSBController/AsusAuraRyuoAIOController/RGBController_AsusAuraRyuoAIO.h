@@ -20,7 +20,7 @@
 class RGBController_AsusAuraRyuoAIO : public RGBController
 {
 public:
-    RGBController_AsusAuraRyuoAIO(AsusAuraRyuoAIOController* controller_ptr);
+    RGBController_AsusAuraRyuoAIO(std::unique_ptr<AsusAuraRyuoAIOController> controller_ptr);
     ~RGBController_AsusAuraRyuoAIO();
 
     void SetupZones();
@@ -35,6 +35,6 @@ private:
     int  GetDeviceMode();
     int  GetLED_Zone(int led_idx);
 
-    AsusAuraRyuoAIOController* controller;
+    std::unique_ptr<AsusAuraRyuoAIOController> controller;
 };
 

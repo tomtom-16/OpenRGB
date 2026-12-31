@@ -17,9 +17,11 @@
 class RGBController_AuraMainboard : public RGBController_AuraUSB
 {
 public:
-    RGBController_AuraMainboard(AuraMainboardController* controller_ptr);
+    RGBController_AuraMainboard(std::unique_ptr<AuraMainboardController> controller_ptr, unsigned short product_id);
 
-    void        DeviceSaveMode();
+    ~RGBController_AuraMainboard() override;
+
+    void        DeviceSaveMode() override;
 
 private:
     void        DeviceUpdateShutdownEffect();

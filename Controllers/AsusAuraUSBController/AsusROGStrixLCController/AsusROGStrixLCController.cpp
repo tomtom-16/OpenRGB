@@ -11,7 +11,7 @@
 
 #include "AsusROGStrixLCController.h"
 
-AsusROGStrixLCController::AsusROGStrixLCController(hid_device* dev_handle, const char* path, std::string dev_name) : AuraUSBController(dev_handle, path, dev_name)
+AsusROGStrixLCController::AsusROGStrixLCController(HIDHandle dev_handle, const char* path, const std::string& dev_name) : AuraUSBController(std::move(dev_handle), path, dev_name)
 {
     /*-----------------------------------------------------*\
     | Add addressable devices                               |
@@ -88,15 +88,15 @@ void AsusROGStrixLCController::SetLedsDirect(RGBColor * led_colours, uint8_t led
     buffer[offset + 1]      = 0x10;
     buffer[offset + 2]      = 0xF3;
 
-    hid_write(dev, buffer, write_packet_size);
+    WriteReport(buffer, write_packet_size);
 }
 
 void AsusROGStrixLCController::GetStatus()
 {
     uint8_t buffer[write_packet_size]   = { 0xEC, 0x01, 0x02 };
 
-    hid_write(dev, buffer, write_packet_size);
-    hid_read_timeout(dev, buffer, read_packet_size, ROGSTRIXLC_CONTROLLER_TIMEOUT);
+    WriteReport(buffer, write_packet_size);
+    hid_read_timeout(dev.get(), buffer, read_packet_size, ROGSTRIXLC_CONTROLLER_TIMEOUT);
 
     current_red             = buffer[ROGSTRIXLC_RED_BYTE - 1];
     current_green           = buffer[ROGSTRIXLC_GREEN_BYTE - 1];
@@ -123,6 +123,6 @@ void AsusROGStrixLCController::SendUpdate()
     buffer[ROGSTRIXLC_DIRECTION_BYTE]   = current_direction;
     buffer[ROGSTRIXLC_SPEED_BYTE]       = current_speed;
 
-    hid_write(dev, buffer, write_packet_size);
+    WriteReport(buffer, write_packet_size);
 }
 

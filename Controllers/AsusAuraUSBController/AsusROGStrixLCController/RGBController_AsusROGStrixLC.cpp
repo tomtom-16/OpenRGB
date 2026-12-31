@@ -23,9 +23,9 @@
     @comment
 \*-------------------------------------------------------------------*/
 
-RGBController_AsusROGStrixLC::RGBController_AsusROGStrixLC(AsusROGStrixLCController *controller_ptr)
+RGBController_AsusROGStrixLC::RGBController_AsusROGStrixLC(std::unique_ptr<AsusROGStrixLCController> controller_ptr) :
+    controller(std::move(controller_ptr))
 {
-    controller                  = controller_ptr;
     uint8_t speed               = ROGSTRIXLC_CONTROLLER_SPEED_NORMAL;
 
     name                        = controller->GetDeviceName();
@@ -130,8 +130,7 @@ RGBController_AsusROGStrixLC::RGBController_AsusROGStrixLC(AsusROGStrixLCControl
 RGBController_AsusROGStrixLC::~RGBController_AsusROGStrixLC()
 {
     Shutdown();
-
-    delete controller;
+    AccessMutex.unlock();
 }
 
 void RGBController_AsusROGStrixLC::SetupZones()

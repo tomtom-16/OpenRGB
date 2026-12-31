@@ -17,9 +17,11 @@
 
 #include <QDialog>
 #include <QFile>
+#include <QMessageBox>
+#include <map>
 #include <QSpinBox>
 
-void OpenRGBZoneInitializationDialog::RunChecks(QWidget *parent)
+QDialog* OpenRGBZoneInitializationDialog::CreateForUnconfiguredZones(QWidget *parent)
 {
     /*---------------------------------------------------------*\
     | Determine if we should run (user setting)                 |
@@ -38,7 +40,7 @@ void OpenRGBZoneInitializationDialog::RunChecks(QWidget *parent)
             if(!should_run)
             {
                 LOG_DEBUG("[OpenRGBZoneInitializationDialog] Skipping zones sizes checks.");
-                return;
+                return(nullptr);
             }
         }
     }
@@ -93,8 +95,11 @@ void OpenRGBZoneInitializationDialog::RunChecks(QWidget *parent)
             dialog->reject();
         });
 
-        dialog->exec();
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        return(dialog);
     }
+
+    return(nullptr);
 }
 
 OpenRGBZoneInitializationDialog::OpenRGBZoneInitializationDialog(QWidget *parent,  const std::vector<std::tuple<RGBController*, unsigned int>>& unconfigured_zones) :
@@ -155,9 +160,9 @@ void OpenRGBZoneInitializationDialog::CreateZoneWidget(RGBController* controller
     | Spin box: controls the zone size                          |
     \*---------------------------------------------------------*/
     QSpinBox* spin_box = new QSpinBox(this);
-    spin_box->setValue(controller->GetZoneLEDsCount(zone_index));
     spin_box->setMinimum(controller->GetZoneLEDsMin(zone_index));
-    spin_box->setMaximum(controller->GetZoneLEDsMax(zone_index));
+    spin_box->setMaximum(controller->GetZoneSizeLimit(zone_index));
+    spin_box->setValue(controller->GetZoneLEDsCount(zone_index));
 
     /*---------------------------------------------------------*\
     | Insert labels + spinbox                                   |
@@ -172,6 +177,41 @@ void OpenRGBZoneInitializationDialog::CreateZoneWidget(RGBController* controller
 
 void OpenRGBZoneInitializationDialog::on_save_button_clicked()
 {
+    std::map<RGBController*, unsigned int> additional_leds;
+    for(unsigned int row = 0; row < unconfigured_zones.size(); row++)
+    {
+        RGBController* controller = std::get<0>(unconfigured_zones[row]);
+        unsigned int zone_index = std::get<1>(unconfigured_zones[row]);
+        unsigned int limit = controller->GetSharedAddressableLEDLimit();
+
+        if(limit == 0)
+        {
+            continue;
+        }
+
+        unsigned int size = ((QSpinBox*)ui->zones_table->cellWidget(row, 2))->value();
+        unsigned int existing = controller->GetZoneLEDsCount(zone_index);
+        unsigned int available = controller->GetZoneSizeLimit(zone_index);
+        unsigned int& used = additional_leds[controller];
+
+        if(size > available || (size > existing && size - existing > available - std::min(available, used)))
+        {
+            LOG_WARNING("[ZoneInitialization] %s: Requested sizes exceed shared ARGB limit %u",
+                        controller->GetName().c_str(), limit);
+            QMessageBox* message = new QMessageBox(QMessageBox::Warning, tr("Zone Initialization"),
+                                                  tr("The addressable zones share a limit of %1 LEDs.").arg(limit),
+                                                  QMessageBox::Ok, this);
+            message->setAttribute(Qt::WA_DeleteOnClose);
+            message->open();
+            return;
+        }
+
+        if(size > existing)
+        {
+            used += size - existing;
+        }
+    }
+
     /*---------------------------------------------------------*\
     | Resize what needs to be resized                           |
     \*---------------------------------------------------------*/

@@ -42,7 +42,7 @@ public:
     explicit OpenRGBZoneEditorDialog(RGBController* edit_dev_ptr, unsigned int edit_zone_idx_val, QWidget *parent = nullptr);
     ~OpenRGBZoneEditorDialog();
 
-    int show();
+    void ApplyConfiguration();
     void OnSettingChanged(std::string key, nlohmann::json settings);
 
 private slots:
@@ -52,8 +52,8 @@ private slots:
     void on_AddSegmentButton_clicked();
     void on_AddSegmentGroupButton_clicked();
     void on_RemoveSegmentButton_clicked();
-    void on_segment_slider_valueChanged(int);
-    void on_segment_lineedit_textChanged();
+    void OnSegmentSliderChanged(int);
+    void OnSegmentTextChanged();
     void on_ImportConfigurationButton_clicked();
     void on_ExportConfigurationButton_clicked();
     void on_ButtonZoneMatrixMap_clicked();

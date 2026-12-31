@@ -10,6 +10,9 @@
 #pragma once
 
 #include <QFrame>
+#include <QPointer>
+
+class QDialog;
 #include "RGBController.h"
 
 namespace Ui
@@ -47,6 +50,8 @@ private:
     | Device pointer                                        |
     \*-----------------------------------------------------*/
     RGBController *device;
+    QPointer<QDialog> edit_dialog;
+    const char* edit_disabled_reason = nullptr;
 
     /*-----------------------------------------------------*\
     | Current color                                         |
@@ -75,6 +80,7 @@ private:
     void UpdateColor();
     void UpdateColorUi();
     void UpdateDevice();
+    void UpdateEditButton();
     void UpdateLEDList();
     void UpdateLEDUi();
     void UpdateMode();
@@ -87,6 +93,7 @@ private:
     \*-----------------------------------------------------*/
     bool AutoUpdateEnabled();
     void ColorChanged();
+    const char* GetEditRefusal(bool& entire_device, int& zone);
     void GetSelectedMode(bool * selected_zone_mode, int * selected_mode);
     void GetSelectedZone(bool * selected_all_zones, int * selected_zone, int * selected_segment);
     void SetSelectedZone(bool selected_all_zones, int selected_zone, int selected_segment);

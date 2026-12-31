@@ -17,6 +17,8 @@
 #include <QListWidgetItem>
 #include <nlohmann/json.hpp>
 #include "OpenRGBDynamicSettingsWidget.h"
+#include <QPointer>
+#include "LogManager.h"
 #include "OpenRGBMatrixMapEditorDialog.h"
 #include "OpenRGBSegmentExportDialog.h"
 #include "OpenRGBZoneEditorDialog.h"
@@ -72,13 +74,14 @@ OpenRGBZoneEditorDialog::OpenRGBZoneEditorDialog(RGBController* edit_dev_ptr, un
     /*-----------------------------------------------------*\
     | Initialize zone size                                  |
     \*-----------------------------------------------------*/
+    unsigned int size_limit = edit_dev->GetZoneSizeLimit(edit_zone_idx);
     ui->SliderZoneSize->blockSignals(true);
-    ui->SliderZoneSize->setRange(edit_zone.leds_min, edit_zone.leds_max);
+    ui->SliderZoneSize->setRange(edit_zone.leds_min, size_limit);
     ui->SliderZoneSize->setValue(edit_zone.leds_count);
     ui->SliderZoneSize->blockSignals(false);
 
     ui->SpinBoxZoneSize->blockSignals(true);
-    ui->SpinBoxZoneSize->setRange(edit_zone.leds_min, edit_zone.leds_max);
+    ui->SpinBoxZoneSize->setRange(edit_zone.leds_min, size_limit);
     ui->SpinBoxZoneSize->setValue(edit_zone.leds_count);
     ui->SpinBoxZoneSize->blockSignals(false);
 
@@ -249,7 +252,7 @@ void OpenRGBZoneEditorDialog::on_SliderZoneSize_valueChanged(int value)
     CheckSegmentsValidity();
 }
 
-void OpenRGBZoneEditorDialog::on_segment_lineedit_textChanged()
+void OpenRGBZoneEditorDialog::OnSegmentTextChanged()
 {
     if((edit_zone.flags & ZONE_FLAG_MANUALLY_CONFIGURED_SEGMENTS) == 0)
     {
@@ -285,14 +288,22 @@ void SegmentTreeWidgetItem::on_button_matrix_map_clicked()
     QString             segment_name        = ((QLineEdit*)(treeWidget()->itemWidget(this, 0)))->text();
     unsigned int        segment_led_count   = ((QLineEdit*)(treeWidget()->itemWidget(this, 3)))->text().toInt();
 
-    OpenRGBMatrixMapEditorDialog dialog(segment_name, &matrix_map, segment_led_count);
+    QPointer<SegmentTreeWidgetItem> guard(this);
+    matrix_map_type new_map = matrix_map;
+    OpenRGBMatrixMapEditorDialog dialog(segment_name, &new_map, segment_led_count);
+    connect(this, &QObject::destroyed, &dialog, &QDialog::reject);
 
-    dialog.show();
+    int result = dialog.show();
+    if(!guard || result < 0)
+    {
+        return;
+    }
 
+    matrix_map = std::move(new_map);
     ((QPushButton*)(treeWidget()->itemWidget(this, 2)))->setText(QString::number(matrix_map.height) + "x" + QString::number(matrix_map.width));
 }
 
-void OpenRGBZoneEditorDialog::on_segment_slider_valueChanged(int)
+void OpenRGBZoneEditorDialog::OnSegmentSliderChanged(int)
 {
     if((edit_zone.flags & ZONE_FLAG_MANUALLY_CONFIGURED_SEGMENTS) == 0)
     {
@@ -353,102 +364,95 @@ void OpenRGBZoneEditorDialog::on_SpinBoxZoneSize_valueChanged(int value)
     CheckSegmentsValidity();
 }
 
-int OpenRGBZoneEditorDialog::show()
+void OpenRGBZoneEditorDialog::ApplyConfiguration()
 {
-    /*-----------------------------------------------------*\
-    | Execute this dialog                                   |
-    \*-----------------------------------------------------*/
-    int ret_val                 = 0;
-    int result                  = this->exec();
-
-    /*-----------------------------------------------------*\
-    | Return -1 if cancelled or edit device is invalid      |
-    \*-----------------------------------------------------*/
-    if(result == QDialog::Rejected || edit_dev == NULL)
+    if(edit_zone_idx >= edit_dev->GetZoneCount()
+    || edit_zone.name != edit_dev->GetZoneName(edit_zone_idx)
+    || !(edit_dev->GetZoneFlags(edit_zone_idx) & ZONE_FLAGS_MANUALLY_CONFIGURABLE))
     {
-        ret_val                 = -1;
+        LOG_DEBUG("[ZoneEditor] %s: Edit refused because zone %u changed while editing",
+                  edit_dev->GetName().c_str(), edit_zone_idx);
+        return;
     }
-    else
+
+    /*-------------------------------------------------*\
+    | Update zone with new settings                     |
+    \*-------------------------------------------------*/
+    edit_zone.display_name                      = ui->LineEditZoneName->text().toStdString();
+    edit_zone.leds_count                        = ui->SliderZoneSize->value();
+    edit_zone.type                              = ui->ComboBoxZoneType->currentIndex();
+
+    if(edit_dev->GetSharedAddressableLEDLimit() && edit_zone.leds_count > edit_dev->GetZoneSizeLimit(edit_zone_idx))
     {
-        /*-------------------------------------------------*\
-        | Update zone with new settings                     |
-        \*-------------------------------------------------*/
-        edit_zone.display_name                      = ui->LineEditZoneName->text().toStdString();
-        edit_zone.leds_count                        = ui->SliderZoneSize->value();
-        edit_zone.type                              = ui->ComboBoxZoneType->currentIndex();
+        LOG_WARNING("[ZoneEditor] %s: Edit refused because the remaining LED budget changed",
+                    edit_dev->GetName().c_str());
+        return;
+    }
 
-        if(edit_zone.flags & ZONE_FLAG_MANUALLY_CONFIGURED_SEGMENTS)
+    if(edit_zone.flags & ZONE_FLAG_MANUALLY_CONFIGURED_SEGMENTS)
+    {
+        unsigned int start_idx                  = 0;
+
+        edit_zone.segments.clear();
+
+        QTreeWidgetItemIterator tree_iterator(ui->SegmentsTreeWidget);
+        while(*tree_iterator)
         {
-            unsigned int start_idx                  = 0;
+            segment new_segment;
 
-            edit_zone.segments.clear();
+            SegmentTreeWidgetItem* item         = (SegmentTreeWidgetItem*)*tree_iterator;
 
-            QTreeWidgetItemIterator tree_iterator(ui->SegmentsTreeWidget);
-            while(*tree_iterator)
+            bool segment_group_header           = item->segment_group_header;
+            bool segment_group_member           = item->segment_group_member;
+
+            new_segment.name                    = ((QLineEdit*)ui->SegmentsTreeWidget->itemWidget(item, 0))->text().toStdString();
+
+            if(!segment_group_header)
             {
-                segment new_segment;
-
-                SegmentTreeWidgetItem* item         = (SegmentTreeWidgetItem*)*tree_iterator;
-
-                bool segment_group_header           = item->segment_group_header;
-                bool segment_group_member           = item->segment_group_member;
-
-                new_segment.name                    = ((QLineEdit*)ui->SegmentsTreeWidget->itemWidget(item, 0))->text().toStdString();
-
-                if(!segment_group_header)
+                new_segment.type                = ((QComboBox*)ui->SegmentsTreeWidget->itemWidget(item, 1))->currentIndex();
+                new_segment.start_idx           = start_idx;
+                new_segment.leds_count          = ((QLineEdit*)ui->SegmentsTreeWidget->itemWidget(item, 3))->text().toInt();
+                new_segment.matrix_map          = item->matrix_map;
+                if(segment_group_member)
                 {
-                    new_segment.type                = ((QComboBox*)ui->SegmentsTreeWidget->itemWidget(item, 1))->currentIndex();
-                    new_segment.start_idx           = start_idx;
-                    new_segment.leds_count          = ((QLineEdit*)ui->SegmentsTreeWidget->itemWidget(item, 3))->text().toInt();
-                    new_segment.matrix_map          = item->matrix_map;
-                    if(segment_group_member)
-                    {
-                        new_segment.flags           = SEGMENT_FLAG_GROUP_MEMBER;
-                    }
-                    else
-                    {
-                        new_segment.flags           = 0;
-                    }
-                    start_idx                      += new_segment.leds_count;
+                    new_segment.flags           = SEGMENT_FLAG_GROUP_MEMBER;
                 }
                 else
                 {
-                    new_segment.flags               = SEGMENT_FLAG_GROUP_START;
+                    new_segment.flags           = 0;
                 }
-
-                edit_zone.segments.push_back(new_segment);
-
-                tree_iterator++;
+                start_idx                      += new_segment.leds_count;
             }
+            else
+            {
+                new_segment.flags               = SEGMENT_FLAG_GROUP_START;
+            }
+
+            edit_zone.segments.push_back(new_segment);
+
+            tree_iterator++;
         }
-
-        /*-------------------------------------------------*\
-        | Configure the zone                                |
-        \*-------------------------------------------------*/
-        edit_dev->ConfigureZone(edit_zone_idx, edit_zone);
-
-        /*-------------------------------------------------*\
-        | Apply zone configuration                          |
-        \*-------------------------------------------------*/
-        edit_dev->SetDeviceSpecificZoneConfiguration(edit_zone_idx, zone_configuration);
-
-        /*-------------------------------------------------*\
-        | Save the configuration                            |
-        \*-------------------------------------------------*/
-        ProfileManager* profile_manager = ResourceManager::get()->GetProfileManager();
-
-        if(profile_manager != NULL)
-        {
-            profile_manager->SaveConfiguration();
-        }
-
-        /*-------------------------------------------------*\
-        | Return new zone size                              |
-        \*-------------------------------------------------*/
-        ret_val                 = edit_zone.leds_count;
     }
 
-    return(ret_val);
+    /*-------------------------------------------------*\
+    | Configure the zone                                |
+    \*-------------------------------------------------*/
+    edit_dev->ConfigureZone(edit_zone_idx, edit_zone);
+
+    /*-------------------------------------------------*\
+    | Apply zone configuration                          |
+    \*-------------------------------------------------*/
+    edit_dev->SetDeviceSpecificZoneConfiguration(edit_zone_idx, zone_configuration);
+
+    /*-------------------------------------------------*\
+    | Save the configuration                            |
+    \*-------------------------------------------------*/
+    ProfileManager* profile_manager = ResourceManager::get()->GetProfileManager();
+
+    if(profile_manager != NULL)
+    {
+        profile_manager->SaveConfiguration();
+    }
 }
 
 void OpenRGBZoneEditorDialog::AddSegmentRow(QString name, unsigned int length, zone_type type, matrix_map_type matrix_map, QTreeWidget* parent)
@@ -527,9 +531,9 @@ void OpenRGBZoneEditorDialog::AddSegmentRowInternal(QString name, unsigned int l
     /*-----------------------------------------------------*\
     | Connect signals for handling slider and line edits    |
     \*-----------------------------------------------------*/
-    connect(lineedit_name, &QLineEdit::textChanged, this, &OpenRGBZoneEditorDialog::on_segment_lineedit_textChanged);
-    connect(slider_length, &QSlider::valueChanged, this, &OpenRGBZoneEditorDialog::on_segment_slider_valueChanged);
-    connect(lineedit_length, &QLineEdit::textChanged, this, &OpenRGBZoneEditorDialog::on_segment_lineedit_textChanged);
+    connect(lineedit_name, &QLineEdit::textChanged, this, &OpenRGBZoneEditorDialog::OnSegmentTextChanged);
+    connect(slider_length, &QSlider::valueChanged, this, &OpenRGBZoneEditorDialog::OnSegmentSliderChanged);
+    connect(lineedit_length, &QLineEdit::textChanged, this, &OpenRGBZoneEditorDialog::OnSegmentTextChanged);
     connect(button_matrix_map, SIGNAL(clicked()), new_item, SLOT(on_button_matrix_map_clicked()));
 
     ui->SegmentsTreeWidget->expandAll();
@@ -684,7 +688,9 @@ void OpenRGBZoneEditorDialog::on_RemoveSegmentButton_clicked()
 
 void OpenRGBZoneEditorDialog::on_ImportConfigurationButton_clicked()
 {
-    QFileDialog file_dialog(this);
+    QPointer<OpenRGBZoneEditorDialog> guard(this);
+    QFileDialog file_dialog;
+    connect(this, &QObject::destroyed, &file_dialog, &QDialog::reject);
 
     /*-----------------------------------------------------*\
     | Show the file chooser dialog                          |
@@ -693,7 +699,7 @@ void OpenRGBZoneEditorDialog::on_ImportConfigurationButton_clicked()
     file_dialog.setNameFilter("*.json");
     file_dialog.setWindowTitle("Import Configuration");
 
-    if(file_dialog.exec())
+    if(file_dialog.exec() && guard)
     {
         QStringList     selected_files  = file_dialog.selectedFiles();
         QString         filename        = selected_files[0];
@@ -780,12 +786,14 @@ void OpenRGBZoneEditorDialog::on_ImportConfigurationButton_clicked()
 
 void OpenRGBZoneEditorDialog::on_ExportConfigurationButton_clicked()
 {
+    QPointer<OpenRGBZoneEditorDialog> guard(this);
     OpenRGBSegmentExportDialog dialog;
+    connect(this, &QObject::destroyed, &dialog, &QDialog::reject);
 
     /*-----------------------------------------------------*\
     | Show the segment export dialog                        |
     \*-----------------------------------------------------*/
-    if(dialog.show())
+    if(dialog.show() && guard)
     {
         std::ofstream   config_file(dialog.GetFilename().toStdString(), std::ios::out);
         nlohmann::json  config_json;
@@ -872,19 +880,24 @@ void OpenRGBZoneEditorDialog::on_ButtonZoneMatrixMap_clicked()
 {
     unsigned int total_leds_count = ui->SliderZoneSize->value();
 
-    OpenRGBMatrixMapEditorDialog dialog(QString::fromStdString(edit_dev->GetZoneDisplayName(edit_zone_idx)), &edit_zone.matrix_map, total_leds_count);
+    QPointer<OpenRGBZoneEditorDialog> guard(this);
+    matrix_map_type new_map = edit_zone.matrix_map;
+    OpenRGBMatrixMapEditorDialog dialog(QString::fromStdString(edit_dev->GetZoneDisplayName(edit_zone_idx)), &new_map, total_leds_count);
+    connect(this, &QObject::destroyed, &dialog, &QDialog::reject);
 
     int ret = dialog.show();
+    if(!guard || ret < 0)
+    {
+        return;
+    }
 
+    edit_zone.matrix_map = std::move(new_map);
     ui->ButtonZoneMatrixMap->setText(QString::number(edit_zone.matrix_map.height) + "x" + QString::number(edit_zone.matrix_map.width));
 
-    if(ret >= 0)
+    if((edit_zone.flags & ZONE_FLAG_MANUALLY_CONFIGURED_MATRIX_MAP) == 0)
     {
-        if((edit_zone.flags & ZONE_FLAG_MANUALLY_CONFIGURED_MATRIX_MAP) == 0)
-        {
-            edit_zone.flags |= ZONE_FLAG_MANUALLY_CONFIGURED_MATRIX_MAP;
-            ui->LabelZoneMatrixMap->setText("Zone Matrix Map (*):");
-        }
+        edit_zone.flags |= ZONE_FLAG_MANUALLY_CONFIGURED_MATRIX_MAP;
+        ui->LabelZoneMatrixMap->setText("Zone Matrix Map (*):");
     }
 }
 

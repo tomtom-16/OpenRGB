@@ -1581,6 +1581,11 @@ void OpenRGBDialog::onDeviceListShowHide()
 
 void OpenRGBDialog::onDeviceListUpdated()
 {
+    if(zone_initialization_dialog)
+    {
+        zone_initialization_dialog->reject();
+    }
+
     UpdateDevicesList();
 }
 
@@ -1601,6 +1606,11 @@ void OpenRGBDialog::onDetectionProgressUpdated()
 
 void OpenRGBDialog::onDetectionStarted()
 {
+    if(zone_initialization_dialog)
+    {
+        zone_initialization_dialog->reject();
+    }
+
     /*-----------------------------------------------------*\
     | Hide devices view on rescan so it stops handling      |
     | paint events.                                         |
@@ -1632,7 +1642,20 @@ void OpenRGBDialog::onDetectionEnded()
     /*-----------------------------------------------------*\
     | Detect unconfigured zones and prompt for resizing     |
     \*-----------------------------------------------------*/
-    OpenRGBZoneInitializationDialog::RunChecks(this);
+    if(!zone_initialization_dialog)
+    {
+        zone_initialization_dialog = OpenRGBZoneInitializationDialog::CreateForUnconfiguredZones(this);
+        if(zone_initialization_dialog)
+        {
+            QPointer<OpenRGBDialog> guard(this);
+            zone_initialization_dialog->exec();
+
+            if(!guard)
+            {
+                return;
+            }
+        }
+    }
 
     /*-----------------------------------------------------*\
     | Load plugins after the first detection (ONLY the      |

@@ -7,8 +7,7 @@
 |   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
-#include <hidapi.h>
-#include "DetectionManager.h"
+#include "AsusAuraUSBControllerDetect.h"
 #include "AsusAuraRyuoAIOController.h"
 #include "RGBController_AsusAuraRyuoAIO.h"
 
@@ -25,20 +24,7 @@
 
 DetectedControllers DetectAsusAuraUSBRyuoAIO(hid_device_info* info, const std::string& name)
 {
-    DetectedControllers detected_controllers;
-    hid_device*         dev;
-
-    dev = hid_open_path(info->path);
-
-    if(dev)
-    {
-        AsusAuraRyuoAIOController*     controller     = new AsusAuraRyuoAIOController(dev, info->path, name);
-        RGBController_AsusAuraRyuoAIO* rgb_controller = new RGBController_AsusAuraRyuoAIO(controller);
-
-        detected_controllers.push_back(rgb_controller);
-    }
-
-    return(detected_controllers);
+    return(DetectAuraUSB<AsusAuraRyuoAIOController, RGBController_AsusAuraRyuoAIO>(info, [&name]() { return(name); }));
 }
 
 /*---------------------------------------------------------*\

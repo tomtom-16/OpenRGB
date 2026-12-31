@@ -11,6 +11,8 @@
 
 #pragma once
 
+#define AURA_MOTHERBOARD_3_PID 0x19AF
+
 #include <string>
 #include <utility>
 #include <vector>
@@ -40,7 +42,7 @@ enum
 class AuraMainboardController : public AuraUSBController
 {
 public:
-    AuraMainboardController(hid_device* dev_handle, const char* path, std::string dev_name);
+    AuraMainboardController(HIDHandle dev_handle, const char* path, const std::string& dev_name);
     ~AuraMainboardController();
 
     void SetChannelLEDs
@@ -76,7 +78,7 @@ private:
 
     unsigned short GetMask(int start, int size);
 
-    void SendEffect
+    bool SendEffect
         (
         unsigned char   channel,
         unsigned char   mode,
@@ -92,7 +94,7 @@ private:
         bool            shutdown_effect
         );
 
-    void SetGen1();
+    bool SetGen1();
 
     bool ReadChannelInfo(std::vector<std::pair<unsigned char, unsigned char>>& channels);
 

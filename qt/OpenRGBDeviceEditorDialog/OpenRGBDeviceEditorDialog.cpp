@@ -151,53 +151,35 @@ OpenRGBDeviceEditorDialog::OpenRGBDeviceEditorDialog(RGBController *dev, QWidget
 
 OpenRGBDeviceEditorDialog::~OpenRGBDeviceEditorDialog()
 {
-
+    delete ui;
 }
 
-int OpenRGBDeviceEditorDialog::show()
+void OpenRGBDeviceEditorDialog::ApplyConfiguration()
 {
-    /*-----------------------------------------------------*\
-    | Execute this dialog                                   |
-    \*-----------------------------------------------------*/
-    int ret_val                 = 0;
-    int result                  = this->exec();
+    /*-------------------------------------------------*\
+    | Read the device name line edit                    |
+    \*-------------------------------------------------*/
+    std::string new_name = ui->LineEditDeviceName->text().toStdString();
 
-    /*-----------------------------------------------------*\
-    | Return -1 if cancelled or edit device is invalid      |
-    \*-----------------------------------------------------*/
-    if(result == QDialog::Rejected || edit_dev == NULL)
+    /*-------------------------------------------------*\
+    | Configure the device                              |
+    \*-------------------------------------------------*/
+    edit_dev->ConfigureDevice(edit_flags, new_name);
+
+    /*-------------------------------------------------*\
+    | Apply the configuration                           |
+    \*-------------------------------------------------*/
+    edit_dev->SetDeviceSpecificConfiguration(device_configuration);
+
+    /*-------------------------------------------------*\
+    | Save the configuration                            |
+    \*-------------------------------------------------*/
+    ProfileManager* profile_manager = ResourceManager::get()->GetProfileManager();
+
+    if(profile_manager != NULL)
     {
-        ret_val                 = -1;
+        profile_manager->SaveConfiguration();
     }
-    else
-    {
-        /*-------------------------------------------------*\
-        | Read the device name line edit                    |
-        \*-------------------------------------------------*/
-        std::string new_name = ui->LineEditDeviceName->text().toStdString();
-
-        /*-------------------------------------------------*\
-        | Configure the device                              |
-        \*-------------------------------------------------*/
-        edit_dev->ConfigureDevice(edit_flags, new_name);
-
-        /*-------------------------------------------------*\
-        | Apply the configuration                           |
-        \*-------------------------------------------------*/
-        edit_dev->SetDeviceSpecificConfiguration(device_configuration);
-
-        /*-------------------------------------------------*\
-        | Save the configuration                            |
-        \*-------------------------------------------------*/
-        ProfileManager* profile_manager = ResourceManager::get()->GetProfileManager();
-
-        if(profile_manager != NULL)
-        {
-            profile_manager->SaveConfiguration();
-        }
-    }
-
-    return(ret_val);
 }
 
 void OpenRGBDeviceEditorDialog::changeEvent(QEvent *event)

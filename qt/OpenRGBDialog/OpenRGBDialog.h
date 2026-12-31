@@ -11,6 +11,7 @@
 
 #include <string>
 #include <QMainWindow>
+#include <QPointer>
 #include <QTimer>
 #include <QSystemTrayIcon>
 #include <QMenu>
@@ -127,6 +128,7 @@ private:
     | User interface                                        |
     \*-----------------------------------------------------*/
     Ui::OpenRGBDialog*              ui;
+    QPointer<QDialog>               zone_initialization_dialog;
 
     /*-----------------------------------------------------*\
     | Translator                                            |

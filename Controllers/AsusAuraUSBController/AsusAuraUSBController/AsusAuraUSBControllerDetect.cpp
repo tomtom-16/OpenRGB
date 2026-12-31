@@ -7,8 +7,7 @@
 |   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
-#include <hidapi.h>
-#include "DetectionManager.h"
+#include "AsusAuraUSBControllerDetect.h"
 #include "AsusAuraAddressableController.h"
 #include "AsusAuraMainboardController.h"
 #include "RGBController_AsusAuraUSB.h"
@@ -29,7 +28,6 @@
 #define AURA_ADDRESSABLE_4_PID                      0x18A5
 #define AURA_MOTHERBOARD_1_PID                      0x18F3
 #define AURA_MOTHERBOARD_2_PID                      0x1939
-#define AURA_MOTHERBOARD_3_PID                      0x19AF
 #define AURA_MOTHERBOARD_4_PID                      0x1AA6
 #define AURA_MOTHERBOARD_5_PID                      0x1BED
 #define AURA_LIQUID_COOLER_1_PID                    0x1B29
@@ -51,96 +49,33 @@
 
 DetectedControllers DetectAsusAuraUSBTerminal(hid_device_info* info, const std::string& name)
 {
-    DetectedControllers detected_controllers;
-    hid_device*         dev;
-
-    dev = hid_open_path(info->path);
-
-    if(dev)
-    {
-        AuraAddressableController* controller               = new AuraAddressableController(dev, info->path, name);
-        RGBController_AuraUSB*     rgb_controller           = new RGBController_AuraUSB(controller);
-
-        detected_controllers.push_back(rgb_controller);
-    }
-
-    return(detected_controllers);
+    return(DetectAuraUSB<AuraAddressableController, RGBController_AuraUSB>(info, [&name]() { return(name); }, info->product_id));
 }
 
 DetectedControllers DetectAsusAuraUSBAddressable(hid_device_info* info, const std::string& /*name*/)
 {
-    DetectedControllers detected_controllers;
-    hid_device*         dev;
-
-    dev = hid_open_path(info->path);
-
-    if(dev)
+    return(DetectAuraUSB<AuraAddressableController, RGBController_AuraUSB>(info, []()
     {
-        DMIInfo                    dmi;
-        AuraAddressableController* controller               = new AuraAddressableController(dev, info->path, "ASUS " + dmi.getMainboard() + " Addressable");
-        RGBController_AuraUSB*     rgb_controller           = new RGBController_AuraUSB(controller);
-
-        detected_controllers.push_back(rgb_controller);
-    }
-
-    return(detected_controllers);
+        DMIInfo dmi;
+        return("ASUS " + dmi.getMainboard() + " Addressable");
+    }, info->product_id));
 }
 
 DetectedControllers DetectAsusAuraUSBMotherboards(hid_device_info* info, const std::string& /*name*/)
 {
-    DetectedControllers detected_controllers;
-    hid_device*         dev;
-
-    dev = hid_open_path(info->path);
-
-    if(dev)
+    return(DetectAuraUSB<AuraMainboardController, RGBController_AuraMainboard>(info, []()
     {
-        try
-        {
-            DMIInfo                      dmi;
-            AuraMainboardController*     controller         = new AuraMainboardController(dev, info->path, "ASUS " + dmi.getMainboard());
-            RGBController_AuraMainboard* rgb_controller     = new RGBController_AuraMainboard(controller);
-
-            detected_controllers.push_back(rgb_controller);
-        }
-        catch(const std::runtime_error& ex)
-        {
-            // reading the config table failed
-            LOG_ERROR("[AsusAuraUSB] An error occured while reading the config table: %s", ex.what());
-        }
-    }
-
-    return(detected_controllers);
+        DMIInfo dmi;
+        return("ASUS " + dmi.getMainboard());
+    }, info->product_id));
 }
 
 DetectedControllers DetectAsusAuraUSBLiquidCoolers(hid_device_info* info, const std::string& name)
 {
-    DetectedControllers detected_controllers;
-    hid_device*         dev;
-
-    dev = hid_open_path(info->path);
-
-    if(dev)
-    {
-        try
-        {
-            /*-----------------------------------------------------*\
-            | The ROG Strix LC III pump uses the same protocol as   |
-            | the Aura USB mainboard controllers                    |
-            \*-----------------------------------------------------*/
-            AuraMainboardController*     controller         = new AuraMainboardController(dev, info->path, name);
-            RGBController_AuraMainboard* rgb_controller     = new RGBController_AuraMainboard(controller);
-
-            detected_controllers.push_back(rgb_controller);
-        }
-        catch(const std::runtime_error& ex)
-        {
-            // reading the config table failed
-            LOG_ERROR("[AsusAuraUSB] An error occured while reading the config table: %s", ex.what());
-        }
-    }
-
-    return(detected_controllers);
+    /*-----------------------------------------------------*\
+    | The ROG Strix LC III uses the mainboard protocol      |
+    \*-----------------------------------------------------*/
+    return(DetectAuraUSB<AuraMainboardController, RGBController_AuraMainboard>(info, [&name]() { return(name); }, info->product_id));
 }
 
 /*---------------------------------------------------------*\

@@ -1374,6 +1374,52 @@ bool ProfileManager::LoadControllerFromListWithOptions
             \*---------------------------------------------*/
             if(load_configuration)
             {
+                unsigned int shared_limit = load_controller->GetSharedAddressableLEDLimit();
+                std::vector<unsigned int> zone_order;
+
+                if(shared_limit && profile_controller->GetZoneCount() == load_controller->GetZoneCount())
+                {
+                    std::vector<unsigned int> increases;
+                    unsigned int total = 0;
+
+                    for(unsigned int zone_idx = 0; zone_idx < load_controller->GetZoneCount(); zone_idx++)
+                    {
+                        const zone& saved_zone = profile_controller->zones[zone_idx];
+                        unsigned int previous_size = load_controller->GetZoneLEDsCount(zone_idx);
+                        unsigned int requested_size = previous_size;
+
+                        if(load_controller->GetZoneFlags(zone_idx) & ZONE_FLAG_MANUALLY_CONFIGURABLE_SIZE)
+                        {
+                            if(saved_zone.leds_min == load_controller->GetZoneLEDsMin(zone_idx)
+                            && saved_zone.leds_max == load_controller->GetZoneLEDsMax(zone_idx))
+                            {
+                                requested_size = (saved_zone.flags & ZONE_FLAG_MANUALLY_CONFIGURED_SIZE)
+                                               ? saved_zone.leds_count : 0;
+                            }
+
+                            if(requested_size > shared_limit - total)
+                            {
+                                LOG_WARNING("[%s] %s: Configuration exceeds the shared ARGB limit of %u LEDs",
+                                            PROFILEMANAGER, load_controller->GetName().c_str(), shared_limit);
+                                return(false);
+                            }
+
+                            total += requested_size;
+                        }
+
+                        if(requested_size > previous_size)
+                        {
+                            increases.push_back(zone_idx);
+                        }
+                        else
+                        {
+                            zone_order.push_back(zone_idx);
+                        }
+                    }
+
+                    zone_order.insert(zone_order.end(), increases.begin(), increases.end());
+                }
+
                 /*-----------------------------------------*\
                 | Load device-specific configuration        |
                 \*-----------------------------------------*/
@@ -1388,7 +1434,15 @@ bool ProfileManager::LoadControllerFromListWithOptions
                 \*-----------------------------------------*/
                 if(profile_controller->zones.size() == load_controller->zones.size())
                 {
-                    for(unsigned int zone_idx = 0; zone_idx < (unsigned int)profile_controller->zones.size(); zone_idx++)
+                    if(zone_order.empty())
+                    {
+                        for(unsigned int zone_idx = 0; zone_idx < profile_controller->zones.size(); zone_idx++)
+                        {
+                            zone_order.push_back(zone_idx);
+                        }
+                    }
+
+                    for(unsigned int zone_idx : zone_order)
                     {
                         bool    check_zone_name = true;
                         bool    check_zone_type = true;

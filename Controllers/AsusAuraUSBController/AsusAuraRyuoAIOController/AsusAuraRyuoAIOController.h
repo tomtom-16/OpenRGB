@@ -60,7 +60,7 @@ public:
         SPEED_FASTEST     = 0x00, // Fastest speed
     };
 
-    AsusAuraRyuoAIOController(hid_device* dev_handle, const char* path, std::string dev_name);
+    AsusAuraRyuoAIOController(HIDHandle dev_handle, const char* path, const std::string& dev_name);
     ~AsusAuraRyuoAIOController();
 
     std::string             GetLocation();

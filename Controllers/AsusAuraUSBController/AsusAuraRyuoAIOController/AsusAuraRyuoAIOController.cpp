@@ -12,7 +12,7 @@
 
 #include "AsusAuraRyuoAIOController.h"
 
-AsusAuraRyuoAIOController::AsusAuraRyuoAIOController(hid_device* dev_handle, const char* path, std::string dev_name) : AuraUSBController(dev_handle, path, dev_name)
+AsusAuraRyuoAIOController::AsusAuraRyuoAIOController(HIDHandle dev_handle, const char* path, const std::string& dev_name) : AuraUSBController(std::move(dev_handle), path, dev_name)
 {
     /*-----------------------------------------------------*\
     | Add addressable devices                               |
@@ -84,15 +84,15 @@ void AsusAuraRyuoAIOController::SetLedsDirect(RGBColor * led_colours, uint8_t le
 		buffer[offset + 2]  = RGBGetBValue(led_colours[index]);
 	}
 
-	hid_write(dev, buffer, write_packet_size);
+	WriteReport(buffer, write_packet_size);
 }
 
 void AsusAuraRyuoAIOController::GetStatus()
 {
 	uint8_t buffer[write_packet_size]   = { 0xEC, 0x01, 0x02 };
 
-	hid_write(dev, buffer, write_packet_size);
-	hid_read_timeout(dev, buffer, read_packet_size, ASUSAURARYUOAIOCONTROLLER_TIMEOUT);
+	WriteReport(buffer, write_packet_size);
+	hid_read_timeout(dev.get(), buffer, read_packet_size, ASUSAURARYUOAIOCONTROLLER_TIMEOUT);
 
 	current_red   = buffer[RED_BYTE - 1];
 	current_green = buffer[GREEN_BYTE - 1];
@@ -120,6 +120,6 @@ void AsusAuraRyuoAIOController::SendUpdate()
 	buffer[DIRECTION_BYTE]= current_direction;
 	buffer[SPEED_BYTE]    = current_speed;
 
-	hid_write(dev, buffer, write_packet_size);
+	WriteReport(buffer, write_packet_size);
 }
 
