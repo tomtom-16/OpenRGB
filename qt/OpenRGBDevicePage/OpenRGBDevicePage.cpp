@@ -1417,6 +1417,8 @@ void OpenRGBDevicePage::UpdateMode()
             }
         }
     }
+
+    UpdateEditButton();
 }
 
 void OpenRGBDevicePage::UpdateModeList()
