@@ -30,7 +30,6 @@
 #define AURA_ADDRESSABLE_4_PID                      0x18A5
 #define AURA_MOTHERBOARD_1_PID                      0x18F3
 #define AURA_MOTHERBOARD_2_PID                      0x1939
-#define AURA_MOTHERBOARD_3_PID                      0x19AF
 #define AURA_MOTHERBOARD_4_PID                      0x1AA6
 #define AURA_MOTHERBOARD_5_PID                      0x1BED
 #define AURA_LIQUID_COOLER_1_PID                    0x1B29
@@ -67,7 +66,7 @@ static DetectedControllers DetectAuraUSB(hid_device_info* info, DeviceName get_n
     try
     {
         std::unique_ptr<Controller> controller = std::make_unique<Controller>(std::move(dev), info->path, get_name());
-        std::unique_ptr<RGBAdapter> rgb_controller = std::make_unique<RGBAdapter>(std::move(controller));
+        std::unique_ptr<RGBAdapter> rgb_controller = std::make_unique<RGBAdapter>(std::move(controller), pid);
 
         const std::string version = rgb_controller->GetVersion();
         LOG_INFO("[AsusAuraUSB] %04X:%04X HID initialized, firmware %s, %u zones",

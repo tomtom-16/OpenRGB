@@ -23,8 +23,8 @@
         AMD and Intel mainboards from the x570 chipset onwards.
 \*-------------------------------------------------------------------*/
 
-RGBController_AuraMainboard::RGBController_AuraMainboard(std::unique_ptr<AuraMainboardController> controller_ptr) :
-    RGBController_AuraUSB(std::move(controller_ptr))
+RGBController_AuraMainboard::RGBController_AuraMainboard(std::unique_ptr<AuraMainboardController> controller_ptr, unsigned short product_id) :
+    RGBController_AuraUSB(std::move(controller_ptr), product_id)
 {
     description = "ASUS Aura USB Mainboard Device";
 

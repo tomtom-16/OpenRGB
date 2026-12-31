@@ -9,6 +9,7 @@
 |   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
+#include "AsusAuraMainboardController.h"
 #include "RGBController_AsusAuraUSB.h"
 
 /**------------------------------------------------------------------*\
@@ -23,8 +24,9 @@
         Intel mainboards from the x470 and z390 chipset generations.
 \*-------------------------------------------------------------------*/
 
-RGBController_AuraUSB::RGBController_AuraUSB(std::unique_ptr<AuraUSBController> controller_ptr) :
+RGBController_AuraUSB::RGBController_AuraUSB(std::unique_ptr<AuraUSBController> controller_ptr, unsigned short product_id) :
     controller(std::move(controller_ptr)),
+    product_id(product_id),
     initializedMode(false)
 {
     name                        = controller->GetDeviceName();
@@ -196,8 +198,19 @@ void RGBController_AuraUSB::StopAuraController()
     if(!shutdown)
     {
         Shutdown();
+        AccessMutex.unlock();
         shutdown = true;
     }
+}
+
+unsigned int RGBController_AuraUSB::GetSharedAddressableLEDLimit() const
+{
+    if(product_id == AURA_MOTHERBOARD_3_PID && name == "ASUS ROG STRIX B660-F GAMING WIFI")
+    {
+        return(AURA_ADDRESSABLE_MAX_LEDS);
+    }
+
+    return(0);
 }
 
 void RGBController_AuraUSB::SetupZones()
@@ -215,8 +228,18 @@ void RGBController_AuraUSB::SetupZones()
     /*-------------------------------------------------*\
     | Clear any existing color/LED configuration        |
     \*-------------------------------------------------*/
+    std::vector<unsigned int> previous_starts;
+    previous_starts.reserve(zones.size() + 1);
+
+    for(const zone& previous_zone : zones)
+    {
+        previous_starts.push_back(previous_zone.start_idx);
+    }
+
+    previous_starts.push_back((unsigned int)colors.size());
+    std::vector<RGBColor> previous_colors;
+    previous_colors.swap(colors);
     leds.clear();
-    colors.clear();
     zones.resize(controller->GetChannelCount());
 
     /*-------------------------------------------------*\
@@ -310,6 +333,18 @@ void RGBController_AuraUSB::SetupZones()
     }
 
     SetupColors();
+
+    for(unsigned int zone_idx = 0; zone_idx + 1 < previous_starts.size() && zone_idx < zones.size(); zone_idx++)
+    {
+        unsigned int previous_start = previous_starts[zone_idx];
+        unsigned int previous_count = previous_starts[zone_idx + 1] - previous_start;
+        unsigned int count = std::min(previous_count, LEDsInZone(zone_idx));
+
+        if(count > 0)
+        {
+            std::copy_n(previous_colors.begin() + previous_start, count, zones[zone_idx].colors);
+        }
+    }
 }
 
 void RGBController_AuraUSB::DeviceConfigureZone(int zone_idx)

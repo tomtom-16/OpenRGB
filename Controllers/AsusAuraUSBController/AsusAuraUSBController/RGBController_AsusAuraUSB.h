@@ -19,7 +19,7 @@
 class RGBController_AuraUSB : public RGBController
 {
 public:
-    RGBController_AuraUSB(std::unique_ptr<AuraUSBController> controller_ptr);
+    RGBController_AuraUSB(std::unique_ptr<AuraUSBController> controller_ptr, unsigned short product_id);
     ~RGBController_AuraUSB();
 
     void        SetupZones();
@@ -32,10 +32,13 @@ public:
 
     void        DeviceUpdateMode();
 
+    unsigned int GetSharedAddressableLEDLimit() const;
+
 protected:
     void StopAuraController();
 
-    std::unique_ptr<AuraUSBController>          controller;
+    std::unique_ptr<AuraUSBController> controller;
+    const unsigned short              product_id;
 
 private:
     std::vector<unsigned int>   leds_channel;

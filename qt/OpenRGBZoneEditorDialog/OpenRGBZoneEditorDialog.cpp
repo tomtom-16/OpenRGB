@@ -74,13 +74,14 @@ OpenRGBZoneEditorDialog::OpenRGBZoneEditorDialog(RGBController* edit_dev_ptr, un
     /*-----------------------------------------------------*\
     | Initialize zone size                                  |
     \*-----------------------------------------------------*/
+    unsigned int size_limit = edit_dev->GetZoneSizeLimit(edit_zone_idx);
     ui->SliderZoneSize->blockSignals(true);
-    ui->SliderZoneSize->setRange(edit_zone.leds_min, edit_zone.leds_max);
+    ui->SliderZoneSize->setRange(edit_zone.leds_min, size_limit);
     ui->SliderZoneSize->setValue(edit_zone.leds_count);
     ui->SliderZoneSize->blockSignals(false);
 
     ui->SpinBoxZoneSize->blockSignals(true);
-    ui->SpinBoxZoneSize->setRange(edit_zone.leds_min, edit_zone.leds_max);
+    ui->SpinBoxZoneSize->setRange(edit_zone.leds_min, size_limit);
     ui->SpinBoxZoneSize->setValue(edit_zone.leds_count);
     ui->SpinBoxZoneSize->blockSignals(false);
 
@@ -380,6 +381,13 @@ void OpenRGBZoneEditorDialog::ApplyConfiguration()
     edit_zone.display_name                      = ui->LineEditZoneName->text().toStdString();
     edit_zone.leds_count                        = ui->SliderZoneSize->value();
     edit_zone.type                              = ui->ComboBoxZoneType->currentIndex();
+
+    if(edit_dev->GetSharedAddressableLEDLimit() && edit_zone.leds_count > edit_dev->GetZoneSizeLimit(edit_zone_idx))
+    {
+        LOG_WARNING("[ZoneEditor] %s: Edit refused because the remaining LED budget changed",
+                    edit_dev->GetName().c_str());
+        return;
+    }
 
     if(edit_zone.flags & ZONE_FLAG_MANUALLY_CONFIGURED_SEGMENTS)
     {

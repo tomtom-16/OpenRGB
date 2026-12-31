@@ -2003,10 +2003,11 @@ void OpenRGBDevicePage::GetSelectedZone(bool * selected_all_zones, int * selecte
         return;
     }
 
-    int zone = ui->ZoneBox->itemData(index).toInt();
+    bool valid_zone;
+    int zone = ui->ZoneBox->itemData(index).toInt(&valid_zone);
     QVariant segment_data = ui->ZoneBox->itemData(index, Qt::UserRole + 1);
 
-    if(zone < 0 || (unsigned int)zone >= device->GetZoneCount()
+    if(!valid_zone || zone < 0 || (unsigned int)zone >= device->GetZoneCount()
     || (segment_data.isValid() && (unsigned int)segment_data.toInt() >= device->GetZoneSegmentCount(zone)))
     {
         return;

@@ -193,6 +193,8 @@ public:
     void                    ClearSegments(int zone);
     void                    AddSegment(int zone, segment new_segment);
 
+    unsigned int            GetSharedAddressableLEDLimit() const;
+    unsigned int            GetZoneSizeLimit(unsigned int zone_idx);
     void                    ConfigureZone(int zone_idx, zone new_zone);
     void                    ResizeZone(int zone, int new_size);
 
@@ -318,6 +320,8 @@ protected:
     virtual void            DeviceUpdateDeviceSpecificZoneConfiguration(int zone);
 
 private:
+    unsigned int            GetZoneSizeLimitLocked(unsigned int zone_idx) const;
+
     /*-----------------------------------------------------*\
     | Device thread variables                               |
     \*-----------------------------------------------------*/

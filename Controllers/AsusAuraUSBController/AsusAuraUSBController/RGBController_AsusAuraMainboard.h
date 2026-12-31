@@ -17,7 +17,7 @@
 class RGBController_AuraMainboard : public RGBController_AuraUSB
 {
 public:
-    RGBController_AuraMainboard(std::unique_ptr<AuraMainboardController> controller_ptr);
+    RGBController_AuraMainboard(std::unique_ptr<AuraMainboardController> controller_ptr, unsigned short product_id);
 
     ~RGBController_AuraMainboard() override;
 

@@ -11,6 +11,8 @@
 
 #pragma once
 
+#define AURA_MOTHERBOARD_3_PID 0x19AF
+
 #include <string>
 #include <utility>
 #include <vector>
