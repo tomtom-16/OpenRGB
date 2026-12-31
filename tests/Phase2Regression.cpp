@@ -1089,6 +1089,65 @@ static void TestProfileMigration()
             "PROFILE-004 existing JSON and archive retain priority");
 }
 
+static void TestProfileModes()
+{
+    auto board = MakeBoard(false);
+    board->ResizeZone(0, 6);
+    auto source = MakeBoard(false);
+    source->ResizeZone(0, 4);
+    source->SetAllZoneColors(0, ToRGBColor(4, 5, 6));
+    auto* profiles = ResourceManager::get()->GetProfileManager();
+
+    const unsigned int direct = FindMode(*board, "Direct");
+    const unsigned int static_mode = FindMode(*board, "Static");
+    const unsigned int off = FindMode(*board, "Off");
+    auto apply = [&](const json& snapshot, bool load_configuration)
+    {
+        RGBController_Dummy saved;
+        RGBController::SetDeviceDescriptionJSON(snapshot, &saved);
+        std::vector<RGBController*> controllers = {&saved};
+        Require(profiles->LoadControllerFromListWithOptions(controllers, board.get(), load_configuration, true),
+                "MODE-001 matched Aura controller");
+        board->WaitForDeviceUpdate();
+    };
+
+    json snapshot = RGBController::GetDeviceDescriptionJSON(source.get());
+    std::swap(snapshot["modes"][direct], snapshot["modes"][static_mode]);
+    snapshot["active_mode"] = static_mode;
+    apply(snapshot, true);
+    Require(board->GetActiveMode() == int(direct), "MODE-001 restore Direct by identity from reordered catalog");
+    Require(board->GetZoneLEDsCount(0) == 4 && board->GetColor(0) == ToRGBColor(4, 5, 6),
+            "MODE-001 topology and colors still restore");
+
+    snapshot["active_mode"] = direct;
+    const unsigned int brightness = board->GetModeBrightnessMin(static_mode);
+    snapshot["modes"][direct]["brightness"] = brightness;
+    apply(snapshot, false);
+    Require(board->GetActiveMode() == int(static_mode) && board->GetModeBrightness(static_mode) == brightness,
+            "MODE-001 restore reordered Static and its parameters");
+
+    snapshot["active_mode"] = off;
+    snapshot["modes"].push_back(snapshot["modes"][off]);
+    snapshot["modes"].back()["name"] = "Another mode";
+    apply(snapshot, false);
+    Require(board->GetActiveMode() == int(off), "MODE-001 restore Off with different catalog sizes");
+
+    snapshot["modes"][off]["flags"] = 0xffffffffu;
+    board->SetActiveMode(direct);
+    board->WaitForDeviceUpdate();
+    apply(snapshot, false);
+    Require(board->GetActiveMode() == int(direct), "MODE-001 retain current mode if capabilities differ");
+    snapshot["active_mode"] = 100000;
+    snapshot["modes"].erase(snapshot["modes"].size() - 1);
+    apply(snapshot, false);
+    Require(board->GetActiveMode() == int(direct), "MODE-001 retain current mode for invalid stored index");
+
+    snapshot["modes"] = json::array();
+    snapshot["active_mode"] = 0;
+    apply(snapshot, false);
+    Require(board->GetActiveMode() == int(direct), "MODE-001 retain current mode with an empty saved catalog");
+}
+
 int main(int argc, char** argv)
 {
     QTemporaryDir directory;
@@ -1129,6 +1188,11 @@ int main(int argc, char** argv)
             TestProfileMigration();
             return(0);
         }
+        if(argc == 2 && std::strcmp(argv[1], "MODE-001") == 0)
+        {
+            TestProfileModes();
+            return(0);
+        }
         TestHIDInitialization();
         std::puts("PASS D1/D2 Aura HID initialization and mapping");
         TestSizesAndPersistence();
@@ -1145,6 +1209,8 @@ int main(int argc, char** argv)
         std::puts("PASS PROFILE-001 atomic profile writes");
         TestProfileMigration();
         std::puts("PASS PROFILE-004 repeatable legacy migration");
+        TestProfileModes();
+        std::puts("PASS MODE-001 compatible mode restoration");
         TestSegmentRemoval();
         TestSegmentCancellation();
         std::puts("PASS UI-001/UI-002 segment removal and cancellation");

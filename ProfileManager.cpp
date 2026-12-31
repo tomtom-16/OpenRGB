@@ -1220,6 +1220,18 @@ bool ProfileManager::LoadAutoProfile(std::string setting_name)
     }
 }
 
+static bool ProfileModesMatch(const mode& saved, const mode& available)
+{
+    return(saved.name           == available.name
+        && saved.flags          == available.flags
+        && saved.speed_min      == available.speed_min
+        && saved.speed_max      == available.speed_max
+        && saved.brightness_min == available.brightness_min
+        && saved.brightness_max == available.brightness_max
+        && saved.colors_min     == available.colors_min
+        && saved.colors_max     == available.colors_max);
+}
+
 bool ProfileManager::LoadControllerFromListWithOptions
     (
     std::vector<RGBController*>&    profile_controllers,
@@ -1412,50 +1424,82 @@ bool ProfileManager::LoadControllerFromListWithOptions
             \*---------------------------------------------*/
             if(load_state)
             {
-                /*-----------------------------------------*\
-                | If mode list matches, load all modes      |
-                \*-----------------------------------------*/
-                if(profile_controller->modes.size() == load_controller->modes.size())
+                int selected_mode = -1;
+                bool refresh_mode = false;
+                bool has_modes = false;
+                bool restore_colors = false;
+                bool exclusive_mode = false;
                 {
-                    for(unsigned int mode_index = 0; mode_index < (unsigned int)profile_controller->modes.size(); mode_index++)
+                    std::unique_lock<std::shared_mutex> lock(load_controller->AccessMutex);
+                    const auto& saved_modes = profile_controller->modes;
+                    auto& available_modes = load_controller->modes;
+                    has_modes = !available_modes.empty();
+                    const int saved_active = profile_controller->active_mode;
+                    const int current_active = load_controller->active_mode;
+
+                    for(std::size_t idx = 0; idx < available_modes.size(); idx++)
                     {
-                        if((profile_controller->GetModeName(mode_index)            == load_controller->GetModeName(mode_index)         )
-                         &&(profile_controller->GetModeFlags(mode_index)           == load_controller->GetModeFlags(mode_index)        )
-                         &&(profile_controller->GetModeSpeedMin(mode_index)        == load_controller->GetModeSpeedMin(mode_index)     )
-                         &&(profile_controller->GetModeSpeedMax(mode_index)        == load_controller->GetModeSpeedMax(mode_index)     )
-                         &&(profile_controller->GetModeBrightnessMin(mode_index)   == load_controller->GetModeBrightnessMin(mode_index))
-                         &&(profile_controller->GetModeBrightnessMax(mode_index)   == load_controller->GetModeBrightnessMax(mode_index))
-                         &&(profile_controller->GetModeColorsMin(mode_index)       == load_controller->GetModeColorsMin(mode_index)    )
-                         &&(profile_controller->GetModeColorsMax(mode_index)       == load_controller->GetModeColorsMax(mode_index)    ))
+                        mode& available = available_modes[idx];
+                        auto matches = [&available](const mode& saved) { return(ProfileModesMatch(saved, available)); };
+                        auto saved = std::find_if(saved_modes.begin(), saved_modes.end(), matches);
+
+                        if(saved == saved_modes.end()
+                        || std::find_if(saved + 1, saved_modes.end(), matches) != saved_modes.end()
+                        || std::count_if(available_modes.begin(), available_modes.end(), [&saved](const mode& candidate)
+                           {
+                               return(ProfileModesMatch(*saved, candidate));
+                           }) != 1)
                         {
-                            load_controller->modes[mode_index].speed            = profile_controller->modes[mode_index].speed;
-                            load_controller->modes[mode_index].brightness       = profile_controller->modes[mode_index].brightness;
-                            load_controller->modes[mode_index].direction        = profile_controller->modes[mode_index].direction;
-                            load_controller->modes[mode_index].color_mode       = profile_controller->modes[mode_index].color_mode;
+                            continue;
+                        }
 
-                            load_controller->modes[mode_index].colors.resize(profile_controller->modes[mode_index].colors.size());
+                        available.speed      = saved->speed;
+                        available.brightness = saved->brightness;
+                        available.direction  = saved->direction;
+                        available.color_mode = saved->color_mode;
+                        available.colors     = saved->colors;
+                        refresh_mode = refresh_mode || static_cast<int>(idx) == current_active;
 
-                            for(unsigned int mode_color_index = 0; mode_color_index < profile_controller->GetModeColorsCount(mode_index); mode_color_index++)
-                            {
-                                load_controller->modes[mode_index].colors[mode_color_index] = profile_controller->modes[mode_index].colors[mode_color_index];
-                            }
+                        if(saved_active >= 0 && static_cast<std::size_t>(saved_active) < saved_modes.size()
+                        && saved == saved_modes.begin() + saved_active)
+                        {
+                            selected_mode = static_cast<int>(idx);
                         }
                     }
 
-                    load_controller->active_mode = profile_controller->active_mode;
-                    load_controller->UpdateMode();
-                }
-
-                /*-----------------------------------------*\
-                | If color list matches, load all colors    |
-                \*-----------------------------------------*/
-                if(profile_controller->colors.size() == load_controller->colors.size())
-                {
-                    for(unsigned int color_index = 0; color_index < (unsigned int)profile_controller->colors.size(); color_index++)
+                    const int retained_mode = selected_mode >= 0 ? selected_mode : current_active;
+                    if(retained_mode >= 0 && static_cast<std::size_t>(retained_mode) < available_modes.size())
                     {
-                        load_controller->colors[color_index] = profile_controller->colors[color_index];
+                        exclusive_mode = available_modes[retained_mode].flags & MODE_FLAG_REQUIRES_ENTIRE_DEVICE;
                     }
 
+                    restore_colors = profile_controller->colors.size() == load_controller->colors.size();
+                    if(restore_colors)
+                    {
+                        std::copy(profile_controller->colors.begin(), profile_controller->colors.end(), load_controller->colors.begin());
+                    }
+                }
+
+                if(selected_mode >= 0)
+                {
+                    load_controller->SetActiveMode(selected_mode);
+                }
+                else
+                {
+                    if(has_modes)
+                    {
+                        LOG_WARNING("[%s] %s: Saved active mode is unavailable or incompatible",
+                                    PROFILEMANAGER, load_controller->GetName().c_str());
+                    }
+
+                    if(refresh_mode)
+                    {
+                        load_controller->UpdateMode();
+                    }
+                }
+
+                if(restore_colors)
+                {
                     load_controller->UpdateLEDs();
                 }
 
@@ -1498,8 +1542,10 @@ bool ProfileManager::LoadControllerFromListWithOptions
                                 }
                             }
 
-                            load_controller->SetZoneActiveMode(zone_idx, profile_controller->GetZoneActiveMode(zone_idx));
-                            load_controller->UpdateZoneMode(zone_idx);
+                            if(!exclusive_mode)
+                            {
+                                load_controller->SetZoneActiveMode(zone_idx, profile_controller->GetZoneActiveMode(zone_idx));
+                            }
                         }
                     }
                 }
