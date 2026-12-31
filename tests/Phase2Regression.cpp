@@ -1030,6 +1030,65 @@ static void TestProfileSaveAcknowledgement()
             "PROFILE-001 client receives successful settings commit");
 }
 
+static void WriteLegacyFixture(const filesystem::path& path, RGBController* board,
+                               unsigned int version = OPENRGB_SDK_PROTOCOL_VERSION)
+{
+    const unsigned int protocol = version == 1 ? 0 : version;
+    std::vector<unsigned char> data(RGBController::GetDeviceDescriptionSize(board, protocol));
+    RGBController::GetDeviceDescriptionData(data.data(), board, protocol);
+    const unsigned int record_size = data.size() + sizeof(unsigned int);
+    std::ofstream file(path, std::ios::binary);
+    file.write("OPENRGB_PROFILE", 16);
+    file.write(reinterpret_cast<const char*>(&version), sizeof(version));
+    file.write(reinterpret_cast<const char*>(&record_size), sizeof(record_size));
+    file.write(reinterpret_cast<const char*>(data.data()), data.size());
+    Require(file.good(), "PROFILE-004 write legacy fixture");
+}
+
+static void TestProfileMigration()
+{
+    QTemporaryDir directory;
+    Require(directory.isValid(), "PROFILE-004 temporary directory");
+    const filesystem::path root = directory.path().toStdString();
+    ProfileManager profiles(root);
+    auto board = MakeBoard(false);
+    board->ResizeZone(0, 7);
+    WriteLegacyFixture(root / "sizes.ors", board.get());
+    WriteLegacyFixture(root / "fixture.orp", board.get());
+    filesystem::create_directory(root / "Configuration.json");
+    filesystem::create_directory(root / "profiles" / "fixture.json");
+    profiles.MigrateLegacyProfiles();
+    Require(filesystem::exists(root / "sizes.ors") && filesystem::exists(root / "fixture.orp"),
+            "PROFILE-004 retain both sources after conversion write failure");
+    filesystem::remove(root / "Configuration.json");
+    filesystem::remove(root / "profiles" / "fixture.json");
+
+    WriteLegacyFixture(root / "incomplete.orp", board.get());
+    const auto full_size = filesystem::file_size(root / "incomplete.orp");
+    filesystem::resize_file(root / "incomplete.orp", full_size - 1);
+    profiles.MigrateLegacyProfiles();
+    Require(filesystem::exists(root / "incomplete.orp")
+            && !filesystem::exists(root / "profiles" / "incomplete.json"), "PROFILE-004 reject a truncated record");
+    Require(filesystem::exists(root / "sizes.ors.bak") && filesystem::exists(root / "fixture.orp.bak"),
+            "PROFILE-004 archive only after successful retry");
+    auto restored = MakeBoard(false);
+    Require(profiles.LoadControllerConfiguration(restored.get()) && restored->GetZoneLEDsCount(0) == 7,
+            "PROFILE-004 restore migrated zone size");
+    Require(profiles.ReadProfileJSON("fixture")["controllers"].size() == 1, "PROFILE-004 migrated profile is readable");
+
+    WriteLegacyFixture(root / "version-one.orp", board.get(), 1);
+    profiles.MigrateLegacyProfiles();
+    Require(filesystem::exists(root / "version-one.orp.bak")
+            && profiles.ReadProfileJSON("version-one")["controllers"].size() == 1, "PROFILE-004 version 1 uses binary protocol 0");
+
+    const auto archive_size = filesystem::file_size(root / "fixture.orp.bak");
+    std::ofstream(root / "fixture.orp", std::ios::binary) << "new source";
+    profiles.MigrateLegacyProfiles();
+    Require(filesystem::exists(root / "fixture.orp")
+            && filesystem::file_size(root / "fixture.orp.bak") == archive_size,
+            "PROFILE-004 existing JSON and archive retain priority");
+}
+
 int main(int argc, char** argv)
 {
     QTemporaryDir directory;
@@ -1065,6 +1124,11 @@ int main(int argc, char** argv)
             std::puts("PASS PROFILE-001 local save acknowledgements");
             return(0);
         }
+        if(argc == 2 && std::strcmp(argv[1], "PROFILE-004") == 0)
+        {
+            TestProfileMigration();
+            return(0);
+        }
         TestHIDInitialization();
         std::puts("PASS D1/D2 Aura HID initialization and mapping");
         TestSizesAndPersistence();
@@ -1079,6 +1143,8 @@ int main(int argc, char** argv)
         std::puts("PASS L6 matrix segment geometry");
         TestProfileWrites();
         std::puts("PASS PROFILE-001 atomic profile writes");
+        TestProfileMigration();
+        std::puts("PASS PROFILE-004 repeatable legacy migration");
         TestSegmentRemoval();
         TestSegmentCancellation();
         std::puts("PASS UI-001/UI-002 segment removal and cancellation");

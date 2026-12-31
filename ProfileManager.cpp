@@ -10,6 +10,8 @@
 \*---------------------------------------------------------*/
 
 #include <fstream>
+#include <memory>
+#include <QFile>
 #include <iostream>
 #include <cstring>
 #include "filesystem.h"
@@ -224,103 +226,90 @@ std::string ProfileManager::GetActiveProfile()
     return(active_profile);
 }
 
-std::vector<RGBController*> ProfileManager::GetControllerListFromLegacyProfile(std::string profile_name, bool sizes)
+std::vector<RGBController*> ProfileManager::GetControllerListFromLegacyProfile(std::string profile_name, bool sizes, bool* complete)
 {
-    unsigned int                controller_size;
-    unsigned int                profile_offset = 0;
-    std::vector<RGBController*> temp_controllers;
+    if(complete)
+    {
+        *complete = false;
+    }
 
     filesystem::path filename = configuration_directory / StringUtils::make_filename(profile_name);
-
-    /*-----------------------------------------------------*\
-    | Determine file extension                              |
-    \*-----------------------------------------------------*/
     if(sizes)
     {
         filename.concat(".ors");
     }
-    else
+    else if(filename.extension() != ".orp")
     {
-        if(filename.extension() != ".orp")
-        {
-            filename.concat(".orp");
-        }
+        filename.concat(".orp");
     }
 
-    /*-----------------------------------------------------*\
-    | Open input file in binary mode                        |
-    \*-----------------------------------------------------*/
-    std::ifstream profile_file(filename, std::ios::in | std::ios::binary);
-
-    if(!profile_file.is_open())
+    std::ifstream profile_file(filename, std::ios::binary | std::ios::ate);
+    if(!profile_file)
     {
-        return(temp_controllers);
+        return {};
     }
 
-    /*-----------------------------------------------------*\
-    | Read and verify file header                           |
-    \*-----------------------------------------------------*/
-    char            profile_string[16]  = "";
-    unsigned int    profile_version     = 0;
+    const std::streamoff file_size = profile_file.tellg();
+    char profile_header[sizeof(OPENRGB_PROFILE_HEADER)];
+    unsigned int profile_version = 0;
+    profile_file.seekg(0);
+    if(!profile_file.read(profile_header, sizeof(profile_header))
+    || !profile_file.read(reinterpret_cast<char*>(&profile_version), sizeof(profile_version))
+    || std::memcmp(profile_header, OPENRGB_PROFILE_HEADER, sizeof(profile_header)) != 0
+    || profile_version > OPENRGB_PROFILE_VERSION)
+    {
+        LOG_WARNING("[%s] Invalid legacy profile header: %s", PROFILEMANAGER, filename.string().c_str());
+        return {};
+    }
 
-    profile_file.read(profile_string, 16);
-    profile_file.read((char *)&profile_version, sizeof(unsigned int));
-
-    /*-----------------------------------------------------*\
-    | Profile version started at 1 and protocol version     |
-    | started at 0.  Version 1 profiles should use protocol |
-    | 0, but 2 or greater should be synchronized            |
-    \*-----------------------------------------------------*/
+    // Legacy profile version 1 used SDK protocol 0.
     if(profile_version == 1)
     {
         profile_version = 0;
     }
 
-    profile_offset += 16 + sizeof(unsigned int);
-    profile_file.seekg(profile_offset);
-
-    if(strcmp(profile_string, OPENRGB_PROFILE_HEADER) == 0)
+    std::vector<std::unique_ptr<RGBController>> decoded;
+    std::streamoff remaining = file_size - sizeof(profile_header) - sizeof(profile_version);
+    while(remaining > 0)
     {
-        if(profile_version <= OPENRGB_PROFILE_VERSION)
+        unsigned int record_size = 0;
+        if(!profile_file.read(reinterpret_cast<char*>(&record_size), sizeof(record_size))
+        || record_size <= sizeof(record_size) || record_size > remaining)
         {
-            /*---------------------------------------------*\
-            | Read controller data from file until EOF      |
-            \*---------------------------------------------*/
-            while(!(profile_file.peek() == EOF))
-            {
-                profile_file.read((char *)&controller_size, sizeof(controller_size));
-
-                unsigned char *controller_data = new unsigned char[controller_size];
-
-                profile_file.seekg(profile_offset);
-
-                profile_file.read((char *)controller_data, controller_size);
-
-                RGBController_Dummy *temp_controller = new RGBController_Dummy();
-
-                RGBController::SetDeviceDescription(controller_data + sizeof(unsigned int), controller_size - sizeof(unsigned int), temp_controller, profile_version);
-
-                temp_controllers.push_back(temp_controller);
-
-                delete[] controller_data;
-
-                profile_offset += controller_size;
-                profile_file.seekg(profile_offset);
-            }
+            LOG_WARNING("[%s] Incomplete legacy controller record: %s", PROFILEMANAGER, filename.string().c_str());
+            return {};
         }
-        else
+
+        std::vector<unsigned char> data(record_size - sizeof(record_size));
+        if(!profile_file.read(reinterpret_cast<char*>(data.data()), data.size()))
         {
-            LOG_WARNING("[%s] Legacy profile has unsupported version %u: %s", PROFILEMANAGER, profile_version, filename.string().c_str());
-            return(temp_controllers);
+            LOG_WARNING("[%s] Could not read legacy controller record: %s", PROFILEMANAGER, filename.string().c_str());
+            return {};
         }
-    }
-    else
-    {
-        LOG_WARNING("[%s] Unable to read legacy profile: %s", PROFILEMANAGER, filename.string().c_str());
-        return(temp_controllers);
+
+        auto controller = std::make_unique<RGBController_Dummy>();
+        if(RGBController::SetDeviceDescription(data.data(), data.size(), controller.get(), profile_version) != data.data() + data.size())
+        {
+            LOG_WARNING("[%s] Invalid legacy controller record: %s", PROFILEMANAGER, filename.string().c_str());
+            return {};
+        }
+
+        decoded.push_back(std::move(controller));
+        remaining -= record_size;
     }
 
-    return(temp_controllers);
+    std::vector<RGBController*> controllers;
+    controllers.reserve(decoded.size());
+    for(auto& controller : decoded)
+    {
+        controllers.push_back(controller.release());
+    }
+    if(complete)
+    {
+        *complete = true;
+    }
+
+    return(controllers);
 }
 
 std::vector<RGBController*> ProfileManager::GetControllerListFromProfileJson(nlohmann::json profile_json)
@@ -868,6 +857,11 @@ bool ProfileManager::SaveConfiguration()
         return(true);
     }
 
+    return(SaveConfigurationWithLegacySizes({}));
+}
+
+bool ProfileManager::SaveConfigurationWithLegacySizes(const std::vector<RGBController*>& legacy_sizes)
+{
     /*-----------------------------------------------------*\
     | Get the list of controllers from the resource manager |
     \*-----------------------------------------------------*/
@@ -945,27 +939,30 @@ bool ProfileManager::SaveConfiguration()
     | add any controllers that were previously saved but    |
     | not in the current controllers list                   |
     \*-----------------------------------------------------*/
-    for(std::size_t old_saved_controller_index = 0; old_saved_controller_index < manually_configured_rgb_controllers.size(); old_saved_controller_index++)
+    std::vector<RGBController*> saved_controllers = manually_configured_rgb_controllers;
+    for(RGBController* legacy : legacy_sizes)
     {
-        bool found = false;
-
-        for(std::size_t controller_index = 0; controller_index < local_controllers.size(); controller_index++)
+        auto same_controller = [legacy](RGBController* saved)
         {
-            if(RGBController::CompareControllers(manually_configured_rgb_controllers[old_saved_controller_index], local_controllers[controller_index]))
-            {
-                found = true;
-                break;
-            }
+            return(RGBController::CompareControllers(legacy, saved));
+        };
+
+        if(std::none_of(saved_controllers.begin(), saved_controllers.end(), same_controller))
+        {
+            saved_controllers.push_back(legacy);
         }
+    }
 
-        if(!found)
+    for(RGBController* saved : saved_controllers)
+    {
+        auto is_present = [saved](RGBController* local)
         {
-            /*---------------------------------------------*\
-            | Read the controller data for this controller  |
-            | into the profile json                         |
-            \*---------------------------------------------*/
-            profile_json["controllers"][new_saved_controller_index] = RGBController::GetDeviceDescriptionJSON(manually_configured_rgb_controllers[old_saved_controller_index]);
-            new_saved_controller_index++;
+            return(RGBController::CompareControllers(saved, local));
+        };
+
+        if(std::none_of(local_controllers.begin(), local_controllers.end(), is_present))
+        {
+            profile_json["controllers"][new_saved_controller_index++] = RGBController::GetDeviceDescriptionJSON(saved);
         }
     }
 
@@ -977,8 +974,14 @@ bool ProfileManager::SaveConfiguration()
     /*-----------------------------------------------------*\
     | Reinitialize manually configured controllers list     |
     \*-----------------------------------------------------*/
-    manually_configured_rgb_controllers = GetControllerListFromSavedConfiguration();
+    const nlohmann::json committed = ReadProfileFileJSON(profile_path);
+    if(committed != profile_json)
+    {
+        LOG_ERROR("[%s] Could not verify the saved controller configuration", PROFILEMANAGER);
+        return(false);
+    }
 
+    manually_configured_rgb_controllers = GetControllerListFromProfileJson(committed);
     return(true);
 }
 
@@ -1016,102 +1019,66 @@ void ProfileManager::SetConfigurationDirectory(const filesystem::path& directory
 
 void ProfileManager::MigrateLegacyProfiles()
 {
-    /*-----------------------------------------------------*\
-    | Migrate any controller configuration in sizes.ors     |
-    | that doesn't already exist in the manual              |
-    | configuration list                                    |
-    \*-----------------------------------------------------*/
+    const bool local_client = ResourceManager::get()->IsLocalClient();
     std::vector<RGBController*> sizes_controllers;
-
-    sizes_controllers = GetControllerListFromLegacyProfile("sizes", true);
-
-    if(sizes_controllers.size() > 0)
+    if(!local_client)
     {
-        for(std::size_t controller_idx = 0; controller_idx < sizes_controllers.size(); controller_idx++)
+        sizes_controllers = GetControllerListFromLegacyProfile("sizes", true);
+    }
+    if(!sizes_controllers.empty())
+    {
+        if(SaveConfigurationWithLegacySizes(sizes_controllers))
         {
-            bool found = false;
-
-            for(std::size_t manually_configured_idx = 0; manually_configured_idx < manually_configured_rgb_controllers.size(); manually_configured_idx++)
-            {
-                if(RGBController::CompareControllers(sizes_controllers[controller_idx], manually_configured_rgb_controllers[manually_configured_idx]))
-                {
-                    found = true;
-                    break;
-                }
-            }
-
-            if(!found)
-            {
-                manually_configured_rgb_controllers.push_back(sizes_controllers[controller_idx]);
-            }
+            RenameLegacyProfile("sizes", true);
+        }
+        else
+        {
+            LOG_WARNING("[%s] Legacy sizes kept for a later conversion", PROFILEMANAGER);
         }
 
-        /*-------------------------------------------------*\
-        | Save the configuration in JSON format             |
-        \*-------------------------------------------------*/
-        SaveConfiguration();
-
-        /*-------------------------------------------------*\
-        | Rename the legacy sizes to .ors.bak so it does    |
-        | not get re-migrated on subsequent loads           |
-        \*-------------------------------------------------*/
-        RenameLegacyProfile("sizes", true);
+        for(RGBController* controller : sizes_controllers)
+        {
+            delete controller;
+        }
     }
 
-    /*-----------------------------------------------------*\
-    | Look at each file in the configuration directory for  |
-    | files with .orp extension                             |
-    \*-----------------------------------------------------*/
-    for(const filesystem::directory_entry &entry : filesystem::directory_iterator(configuration_directory))
+    for(const filesystem::directory_entry& entry : filesystem::directory_iterator(configuration_directory))
     {
-        std::string filename = entry.path().filename().string();
-
-        if(filename.size() <= 4 || filename.substr(filename.size() - 4) != ".orp")
+        if(entry.path().extension() != ".orp")
         {
             continue;
         }
 
-        /*-------------------------------------------------*\
-        | Determine the profile name based on the filename  |
-        \*-------------------------------------------------*/
-        std::string                 profile_name = StringUtils::make_filename(filename.substr(0, filename.size() - 4));
-        std::vector<RGBController*> profile_controllers;
-        std::vector<std::string>    profile_plugin_data;
-
-        /*-------------------------------------------------*\
-        | If this profile name already exists, skip it      |
-        \*-------------------------------------------------*/
-        bool found = false;
-
-        for(std::size_t profile_idx = 0; profile_idx < profile_list.size(); profile_idx++)
-        {
-            if(profile_name == profile_list[profile_idx])
-            {
-                found = true;
-                break;
-            }
-        }
-
-        if(found)
+        const std::string profile_name = StringUtils::make_filename(entry.path().stem().u8string());
+        const filesystem::path destination = profile_directory / filesystem::u8path(profile_name + ".json");
+        if(filesystem::is_regular_file(destination)
+        || std::find(profile_list.begin(), profile_list.end(), profile_name) != profile_list.end())
         {
             continue;
         }
 
-        /*-------------------------------------------------*\
-        | Read the controller data from the profile         |
-        \*-------------------------------------------------*/
-        profile_controllers = GetControllerListFromLegacyProfile(profile_name, false);
+        bool complete = false;
+        std::vector<RGBController*> controllers = GetControllerListFromLegacyProfile(profile_name, false, &complete);
+        if(!complete)
+        {
+            continue;
+        }
 
-        /*-------------------------------------------------*\
-        | Save the profile in JSON format                   |
-        \*-------------------------------------------------*/
-        SaveProfileCustom(profile_name, profile_controllers, 0, false, profile_plugin_data);
+        nlohmann::json converted = {{"profile_version", OPENRGB_PROFILE_VERSION}, {"profile_name", profile_name}};
+        for(std::size_t idx = 0; idx < controllers.size(); idx++)
+        {
+            converted["controllers"][idx] = RGBController::GetDeviceDescriptionJSON(controllers[idx]);
+            delete controllers[idx];
+        }
 
-        /*-------------------------------------------------*\
-        | Rename the legacy profile to .orp.bak so it does  |
-        | not get re-migrated on subsequent loads           |
-        \*-------------------------------------------------*/
-        RenameLegacyProfile(profile_name, false);
+        if(SaveOrUploadProfile(converted, profile_name) && ReadProfileJSON(profile_name) == converted)
+        {
+            RenameLegacyProfile(profile_name, false);
+        }
+        else
+        {
+            LOG_WARNING("[%s] Legacy profile %s kept for a later conversion", PROFILEMANAGER, profile_name.c_str());
+        }
     }
 }
 
@@ -1741,12 +1708,11 @@ void ProfileManager::RenameLegacyProfile(std::string profile_name, bool sizes)
     filesystem::path profile_bak_filename = profile_filename;
     profile_bak_filename.concat(".bak");
 
-    std::error_code rename_ec;
-    filesystem::rename(profile_filename, profile_bak_filename, rename_ec);
-
-    if(rename_ec)
+    QFile source(QString::fromUtf8(profile_filename.u8string().c_str()));
+    if(!source.rename(QString::fromUtf8(profile_bak_filename.u8string().c_str())))
     {
-        LOG_ERROR("[%s] Failed to rename legacy profile %s to %s: %s", PROFILEMANAGER, profile_filename.string().c_str(), profile_bak_filename.string().c_str(), rename_ec.message().c_str());
+        LOG_WARNING("[%s] Could not archive legacy profile %s: %s", PROFILEMANAGER, profile_filename.string().c_str(),
+                    source.errorString().toUtf8().constData());
     }
     else
     {

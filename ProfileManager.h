@@ -85,7 +85,7 @@ public:
     void                        DeleteProfile(std::string profile_name);
 
     std::string                 GetActiveProfile();
-    std::vector<RGBController*> GetControllerListFromLegacyProfile(std::string profile_name, bool sizes);
+    std::vector<RGBController*> GetControllerListFromLegacyProfile(std::string profile_name, bool sizes, bool* complete = nullptr);
     std::vector<RGBController*> GetControllerListFromProfileJson(nlohmann::json profile_json);
     std::vector<RGBController*> GetControllerListFromProfileName(std::string profile_name);
     std::vector<RGBController*> GetControllerListFromSavedConfiguration();
@@ -182,6 +182,7 @@ private:
     /*-----------------------------------------------------*\
     | Private functions                                     |
     \*-----------------------------------------------------*/
+    bool                        SaveConfigurationWithLegacySizes(const std::vector<RGBController*>& legacy_sizes);
     bool                        SaveOrUploadProfile(const nlohmann::json& profile_json, const std::string& profile_name);
     bool                        LoadAutoProfile(std::string setting_name);
 
