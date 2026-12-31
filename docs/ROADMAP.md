@@ -33,3 +33,7 @@ Les correctifs d'initialisation, d'édition et de taille ainsi que le banc sans 
 ## Phase 2.1 — Affichage des LED
 
 La compilation multiplateforme et GitHub Actions sont suspendues. Le développement se poursuit sur macOS avec le banc simulé. Le transfert vers le PC Windows 11 attend la validation du propriétaire. La prochaine qualification prévoit la compilation native Windows et la campagne matérielle sur la B660-F. [Rapport de phase 2.1](PHASE_2_1_REPORT.md), [procédure Windows](WINDOWS_VALIDATION.md).
+
+## Phase 2.3 — Corrections de robustesse
+
+L’audit 2.2 reste disponible dans son commit documentaire. PROFILE-001, PROFILE-004, MODE-001, UI-001, UI-002 et THREAD-003 font partie de la phase 2.3. Le travail sur THREAD-001 et THREAD-002 requiert la validation d’une transaction d’état par contrôleur et d’un modèle de durée de vie des opérations de profil. Le transfert vers Windows 11 et les essais physiques restent soumis à l’accord du propriétaire du fork. [Rapport 2.3](PHASE_2_3_REPORT.md), [plan de test](TEST_PLAN.md#phase-23--robustesse).

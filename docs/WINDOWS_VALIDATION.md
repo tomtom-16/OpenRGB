@@ -52,3 +52,9 @@ Exécuter ces cas après validation du transfert. Utiliser uniquement des taille
 | L6 | Si un périphérique permet un segment matriciel, ajouter puis retirer un segment sans changer le nombre de LED. Vérifier le placement, la couleur et la sélection des carrés après les deux opérations. |
 
 Pour recueillir les événements, reprendre la commande de lancement avec scan et journalisation ci-dessus, puis filtrer les lignes contenant `[LED View]`. Relever la zone, le mode ou type de couleur, les valeurs `requested` et `open`, le nombre `LEDs` et, après modification de topologie, les valeurs `LED slots` et `positioned`. Fournir une capture du bouton et du cadre lors d’un écart. Masquer les identifiants avant partage.
+
+## Robustesse — phase 2.3
+
+Le transfert attend l’accord du propriétaire. Rejouer P1 à P7 sur le kit Windows x64, puis les cas C1, C2, Q2, Q3 et L1 à L6 avant la campagne matérielle. Pour P1, le banc qmake de phase 2 utilise les symboles HID Unix. Reproduire sur Windows les échecs avec des dossiers temporaires, un fichier verrouillé qui interdit le remplacement et une destination indisponible. Relire le JSON déjà présent après chaque échec. Conserver une copie des sources historiques du cas P2 et vérifier le réessai après libération de la destination. [Plan de test](TEST_PLAN.md#phase-23--robustesse).
+
+Contrôler la restauration après redémarrage en Direct, Static et Off, ainsi que l’annulation de l’édition de segments. Les essais qui font volontairement chevaucher chargement de profil, émission de trames et redétection dépendent de la décision sur THREAD-001 et THREAD-002. [Rapport 2.3](PHASE_2_3_REPORT.md#analyse-préalable-de-la-concurrence).

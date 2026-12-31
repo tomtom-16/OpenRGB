@@ -759,3 +759,20 @@ Référence `645f3d26403d18435b07db5440007640a850b438`. Les fiches décrivent le
 - **Risque de régression.** Moyen. Conserver une file bornée pour les clients lents.
 - **Tests nécessaires.** C2, L4, R3, X1. Tester croissances et diminutions, client ralenti et déconnexion normale. [Plan de test](../TEST_PLAN.md).
 - **Fichiers et lignes.** [NetworkServer.cpp L4335](../../NetworkServer.cpp#L4335), [NetworkServer.cpp L4345](../../NetworkServer.cpp#L4345), [NetworkServer.cpp L4349](../../NetworkServer.cpp#L4349), [NetworkServer.cpp L4380](../../NetworkServer.cpp#L4380), [NetworkClient.cpp L2519](../../NetworkClient.cpp#L2519), [NetworkClient.cpp L2532](../../NetworkClient.cpp#L2532), [RGBController.cpp L3736](../../RGBController/RGBController.cpp#L3736).
+
+## Suivi de la phase 2.3
+
+Les fiches ci-dessus décrivent l’état de l’instantané audité. Les résultats des corrections et la portée des essais figurent dans le [rapport 2.3](../PHASE_2_3_REPORT.md).
+
+| Anomalie | État après phase 2.3 |
+| --- | --- |
+| [PROFILE-001](#profile-001) | Corrigée et validée en simulation |
+| [PROFILE-004](#profile-004) | Corrigée et validée en simulation |
+| [MODE-001](#mode-001) | Corrigée et validée en simulation |
+| [UI-001](#ui-001) | Corrigée et validée en simulation |
+| [UI-002](#ui-002) | Corrigée et validée en simulation |
+| [THREAD-003](#thread-003) | Corrigée et validée en simulation |
+| [THREAD-001](#thread-001) | En attente de décision architecturale |
+| [THREAD-002](#thread-002) | En attente de décision architecturale |
+| UI-003 à UI-006, ZONE-001 à ZONE-004, MODE-002 et MODE-003, PROFILE-002, PROFILE-003 et PROFILE-005 | Reportées |
+| HID-001 à HID-003, THREAD-004 et THREAD-005, PERF-001 à PERF-004, SDK-001 à SDK-004 | Reportées |

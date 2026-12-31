@@ -53,3 +53,20 @@ Les cas L1 à L6 s’ajoutent au runner de phase 2. Ils utilisent les widgets de
 | L4 | Deux périphériques, onglet de plugin factice, masquage et réouverture d’une page, changement de demande sur l’autre page, notifications de début de scan, retrait de la liste, remplacement de contrôleur puis fin du scan. | Le bouton reflète la page active. L’onglet de plugin reste présent et les anciennes pages sont détruites. Une page créée pendant le scan attend sa fin pour afficher les LED. |
 | L5 | Écrire puis relire les deux valeurs de `show_led_view` dans le fichier de réglages temporaire. Recréer la fenêtre et déclencher ensuite une notification de réglages après un masquage manuel. | Le nouveau démarrage de la fenêtre applique le réglage par défaut. Une notification sans changement de ce réglage préserve le choix manuel de la session. |
 | L6 | Ajouter un segment matriciel dans la dernière zone d’un périphérique, puis retirer le segment en conservant le nombre total de LED. | Le pixel de contrôle reste centré dans le segment et le dessin retrouve ses coordonnées initiales après son retrait. |
+
+## Phase 2.3 — Robustesse
+
+Les cas P1 à P5 et P7 sont inclus dans le banc qmake `CONFIG+=phase2_regression`. P6 utilise deux exécutions séparées sur le bouclage `127.0.0.1`, avec un port temporaire. Le test doit disposer des droits d’écoute et de connexion TCP locale.
+
+| Cas | Anomalie | Vérification |
+| --- | --- | --- |
+| P1 | PROFILE-001 | Destinations occupées par des répertoires pour les profils et la configuration. Propagation vers les variantes de sauvegarde. UTF-8 invalide, écriture partielle obtenue par `RLIMIT_FSIZE`, conservation du JSON précédent, remplacement et rejet d’un document tronqué. |
+| P2 | PROFILE-004 | Fichiers temporaires `.ors` et `.orp`, réessai après échec des deux destinations, restauration de la taille, priorité du JSON et de l’archive, enregistrement incomplet, et version de profil 1 utilisant le protocole binaire 0. |
+| P3 | MODE-001 | Direct et Static réordonnés, Off dans un catalogue de taille différente, restauration de la topologie et des couleurs, capacités divergentes, index invalide et catalogue sauvegardé vide. |
+| P4 | UI-001 | Bouton de retrait désactivé sur liste vide et action vide sans flag. Retrait du dernier groupe vide créant une configuration explicitement vide. |
+| P5 | UI-002 | Cas du segment initial à zéro, validation bloquée par le bouton et par `accept()`, annulation disponible et aucun changement persisté. Les cas Q et L de la phase précédente restent exécutés. |
+| P6 | PROFILE-001, THREAD-003 | `PROFILE-001-LOOPBACK` vérifie les ACK d’échec et de réussite pour profil et réglages. `THREAD-003-SERVER` vérifie les notifications de statut du serveur, leur distribution aux pages vivantes, la destruction et la réinscription. |
+| P7 | THREAD-003 | Notification de journal depuis un travailleur, destruction avec notification en file, nouvelle émission après destruction et recréation de la fenêtre. Une barrière maintient un callback actif pendant qu’un autre thread engage son retrait. |
+| P8 | THREAD-001, THREAD-002 | En attente de conception approuvée. Bloquer les lectures de trame et la fin d’une opération de profil par des barrières, puis vérifier la cohérence des générations, la fin des producteurs et la destruction après le dernier utilisateur. |
+
+Le banc utilise des transports Aura simulés et les vrais widgets Qt. Pour valider Cocoa, utiliser `QT_QPA_PLATFORM=cocoa`. Pour provoquer un échec reproductible sous Unix, conserver les limites de fichiers d’origine et restaurer le gestionnaire de `SIGXFSZ` après P1. Les passes ASan et UBSan partielles complètent la matrice. Une campagne de détection dynamique des races reste distincte.
