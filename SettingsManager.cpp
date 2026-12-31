@@ -400,26 +400,19 @@ void SettingsManager::SaveSettings()
         | If this is a local client, save the settings on   |
         | the server                                        |
         \*-------------------------------------------------*/
-        ResourceManager::get()->GetLocalClient()->SettingsManager_SaveSettings();
+        if(!ResourceManager::get()->GetLocalClient()->SettingsManager_SaveSettings())
+        {
+            LOG_ERROR("[%s] The local server did not confirm the settings save", SETTINGSMANAGER);
+        }
     }
 
-    mutex.lock();
-    std::ofstream settings_file(settings_filename, std::ios::out | std::ios::binary);
+    SaveSettingsFile();
+}
 
-    if(settings_file)
-    {
-        try
-        {
-            settings_file << settings_data.dump(4);
-        }
-        catch(const std::exception& e)
-        {
-            LOG_ERROR("[%s] Cannot write to file: %s", SETTINGSMANAGER, e.what());
-        }
-
-        settings_file.close();
-    }
-    mutex.unlock();
+bool SettingsManager::SaveSettingsFile()
+{
+    std::lock_guard<std::mutex> lock(mutex);
+    return(JsonUtils::WriteFileAtomically(settings_filename.u8string(), settings_data));
 }
 
 /*---------------------------------------------------------*\

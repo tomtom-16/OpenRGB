@@ -730,22 +730,7 @@ bool ProfileManager::SaveProfile(std::string profile_name)
             }
         }
 
-        if(ResourceManager::get()->IsLocalClient() && (ResourceManager::get()->GetLocalClient()->GetSupportsProfileManagerAPI()))
-        {
-            /*---------------------------------------------*\
-            | Upload the profile to the server              |
-            \*---------------------------------------------*/
-            ResourceManager::get()->GetLocalClient()->ProfileManager_UploadProfile(profile_json.dump());
-        }
-        else
-        {
-            /*---------------------------------------------*\
-            | Save the profile to file from the JSON        |
-            \*---------------------------------------------*/
-            SaveProfileFromJSON(profile_json);
-        }
-
-        return(true);
+        return(SaveOrUploadProfile(profile_json, profile_name));
     }
     else
     {
@@ -802,22 +787,7 @@ bool ProfileManager::SaveProfileCustom(std::string profile_name, std::vector<RGB
             }
         }
 
-        if(ResourceManager::get()->IsLocalClient() && (ResourceManager::get()->GetLocalClient()->GetSupportsProfileManagerAPI()))
-        {
-            /*---------------------------------------------*\
-            | Upload the profile to the server              |
-            \*---------------------------------------------*/
-            ResourceManager::get()->GetLocalClient()->ProfileManager_UploadProfile(profile_json.dump());
-        }
-        else
-        {
-            /*---------------------------------------------*\
-            | Save the profile to file from the JSON        |
-            \*---------------------------------------------*/
-            SaveProfileFromJSON(profile_json);
-        }
-
-        return(true);
+        return(SaveOrUploadProfile(profile_json, profile_name));
     }
     else
     {
@@ -825,41 +795,41 @@ bool ProfileManager::SaveProfileCustom(std::string profile_name, std::vector<RGB
     }
 }
 
+bool ProfileManager::SaveOrUploadProfile(const nlohmann::json& profile_json, const std::string& profile_name)
+{
+    ResourceManager* manager = ResourceManager::get();
+    if(manager->IsLocalClient() && manager->GetLocalClient()->GetSupportsProfileManagerAPI())
+    {
+        try
+        {
+            return(manager->GetLocalClient()->ProfileManager_UploadProfile(profile_json.dump()));
+        }
+        catch(const std::exception& error)
+        {
+            LOG_ERROR("[%s] Could not serialize profile %s: %s", PROFILEMANAGER, profile_name.c_str(), error.what());
+            return(false);
+        }
+    }
+
+    return(SaveProfileFromJSON(profile_json));
+}
+
 bool ProfileManager::SaveProfileFromJSON(nlohmann::json profile_json)
 {
-    if(profile_json.contains("profile_name"))
-    {
-        std::string profile_filename = StringUtils::make_filename(profile_json["profile_name"]);
-
-        profile_filename.append(".json");
-
-        /*-------------------------------------------------*\
-        | Open an output file in the profile directory      |
-        \*-------------------------------------------------*/
-        filesystem::path profile_path = profile_directory / profile_filename;
-        std::ofstream profile_file(profile_path, std::ios::out );
-
-        /*-------------------------------------------------*\
-        | Write the JSON data to the file                   |
-        \*-------------------------------------------------*/
-        profile_file << std::setw(4) << profile_json << std::endl;
-
-        /*-------------------------------------------------*\
-        | Close the file when done                          |
-        \*-------------------------------------------------*/
-        profile_file.close();
-
-        /*-------------------------------------------------*\
-        | Update the profile list                           |
-        \*-------------------------------------------------*/
-        UpdateProfileList();
-
-        return(true);
-    }
-    else
+    if(!profile_json.contains("profile_name") || !profile_json["profile_name"].is_string())
     {
         return(false);
     }
+
+    std::string profile_filename = StringUtils::make_filename(profile_json["profile_name"]);
+    if(profile_filename.empty()
+    || !JsonUtils::WriteFileAtomically((profile_directory / filesystem::u8path(profile_filename + ".json")).u8string(), profile_json))
+    {
+        return(false);
+    }
+
+    UpdateProfileList();
+    return(true);
 }
 
 bool ProfileManager::SaveProfileFromPlugin(std::string profile_name, std::string plugin_name, nlohmann::json plugin_data)
@@ -878,22 +848,7 @@ bool ProfileManager::SaveProfileFromPlugin(std::string profile_name, std::string
         profile_json["profile_name"]            = profile_name;
         profile_json["plugins"][plugin_name]    = plugin_data;
 
-        if(ResourceManager::get()->IsLocalClient() && (ResourceManager::get()->GetLocalClient()->GetSupportsProfileManagerAPI()))
-        {
-            /*---------------------------------------------*\
-            | Upload the profile to the server              |
-            \*---------------------------------------------*/
-            ResourceManager::get()->GetLocalClient()->ProfileManager_UploadProfile(profile_json.dump());
-        }
-        else
-        {
-            /*---------------------------------------------*\
-            | Save the profile to file from the JSON        |
-            \*---------------------------------------------*/
-            SaveProfileFromJSON(profile_json);
-        }
-
-        return(true);
+        return(SaveOrUploadProfile(profile_json, profile_name));
     }
     else
     {
@@ -918,13 +873,12 @@ bool ProfileManager::SaveConfiguration()
     \*-----------------------------------------------------*/
     std::vector<RGBController *> controllers = ResourceManager::get()->GetRGBControllers();
 
-    configuration_save_mutex.lock();
-    
+    std::lock_guard<std::mutex> lock(configuration_save_mutex);
+
     /*-----------------------------------------------------*\
     | Open an output file in the profile directory          |
     \*-----------------------------------------------------*/
     filesystem::path profile_path = configuration_directory / "Configuration.json";
-    std::ofstream controller_file(profile_path, std::ios::out );
 
     /*-----------------------------------------------------*\
     | Start filling in profile json data                    |
@@ -1015,14 +969,10 @@ bool ProfileManager::SaveConfiguration()
         }
     }
 
-    controller_file << std::setw(4) << profile_json << std::endl;
-
-    /*-----------------------------------------------------*\
-    | Close the file when done                              |
-    \*-----------------------------------------------------*/
-    controller_file.close();
-
-    configuration_save_mutex.unlock();
+    if(!JsonUtils::WriteFileAtomically(profile_path.u8string(), profile_json))
+    {
+        return(false);
+    }
 
     /*-----------------------------------------------------*\
     | Reinitialize manually configured controllers list     |

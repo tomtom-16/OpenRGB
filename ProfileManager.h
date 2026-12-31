@@ -182,6 +182,7 @@ private:
     /*-----------------------------------------------------*\
     | Private functions                                     |
     \*-----------------------------------------------------*/
+    bool                        SaveOrUploadProfile(const nlohmann::json& profile_json, const std::string& profile_name);
     bool                        LoadAutoProfile(std::string setting_name);
 
     bool                        LoadProfileWithOptions

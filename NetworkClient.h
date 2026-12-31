@@ -150,7 +150,7 @@ public:
     void                                ProfileManager_LoadProfile(std::string profile_name);
     void                                ProfileManager_SaveProfile(std::string profile_name);
     void                                ProfileManager_DeleteProfile(std::string profile_name);
-    void                                ProfileManager_UploadProfile(std::string profile_json_str);
+    bool                                ProfileManager_UploadProfile(std::string profile_json_str);
     std::string                         ProfileManager_DownloadProfile(std::string profile_name);
     std::string                         ProfileManager_GetActiveProfile();
     void                                ProfileManager_ClearActiveProfile();
@@ -161,7 +161,7 @@ public:
     std::string                         SettingsManager_GetSettings(std::string settings_key);
     std::string                         SettingsManager_GetSettingsSchema(std::string settings_key);
     void                                SettingsManager_ModifySettings(std::string settings_json_str);
-    void                                SettingsManager_SaveSettings();
+    bool                                SettingsManager_SaveSettings();
     void                                SettingsManager_SetSettings(std::string settings_json_str);
 
     /*-----------------------------------------------------*\
@@ -219,6 +219,13 @@ private:
     std::mutex                          receive_queue_mutex;
     std::condition_variable             receive_queue_cv;
     unsigned int                        receive_generation;
+    std::mutex                          save_request_mutex;
+    unsigned int                        save_request_id = 0;
+    unsigned int                        pending_save_packet = 0;
+    bool                                save_ack_received = false;
+    NetPacketStatus                     save_ack_status = NET_PACKET_STATUS_ERROR_GENERIC;
+
+    bool                                SendSaveRequest(unsigned int packet, const char* data, unsigned int size);
 
     /*-----------------------------------------------------*\
     | Client information                                    |

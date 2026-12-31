@@ -1102,16 +1102,68 @@ void NetworkClient::ProfileManager_DeleteProfile(std::string profile_name)
     send_in_progress.unlock();
 }
 
-void NetworkClient::ProfileManager_UploadProfile(std::string profile_json_str)
+bool NetworkClient::ProfileManager_UploadProfile(std::string profile_json_str)
 {
-    NetPacketHeader request_hdr;
+    if(profile_json_str.size() >= OPENRGB_SDK_MAX_PACKET_SIZE)
+    {
+        return(false);
+    }
 
-    InitNetPacketHeader(&request_hdr, 0, NET_PACKET_ID_PROFILEMANAGER_UPLOAD_PROFILE, (unsigned int)strlen(profile_json_str.c_str()) + 1);
+    return(SendSaveRequest(NET_PACKET_ID_PROFILEMANAGER_UPLOAD_PROFILE, profile_json_str.c_str(),
+                           static_cast<unsigned int>(profile_json_str.size() + 1)));
+}
 
-    send_in_progress.lock();
-    send(client_sock, (char *)&request_hdr, sizeof(NetPacketHeader), MSG_NOSIGNAL);
-    send(client_sock, (char *)profile_json_str.c_str(), request_hdr.pkt_size, MSG_NOSIGNAL);
-    send_in_progress.unlock();
+bool NetworkClient::SendSaveRequest(unsigned int packet, const char* data, unsigned int size)
+{
+    std::lock_guard<std::mutex> request_lock(save_request_mutex);
+    std::unique_lock<std::mutex> receive_lock(receive_queue_mutex);
+    if(!server_connected || protocol_version < 6)
+    {
+        return(false);
+    }
+
+    const unsigned int generation = receive_generation;
+
+    // These save requests have no controller ID. The server echoes the field in its ACK.
+    const unsigned int request_id = ++save_request_id;
+    pending_save_packet = packet;
+    save_ack_received = false;
+    receive_lock.unlock();
+
+    NetPacketHeader header;
+    InitNetPacketHeader(&header, request_id, packet, size);
+    bool sent = false;
+    {
+        std::lock_guard<std::mutex> send_lock(send_in_progress);
+        auto send_all = [this](const char* bytes, unsigned int remaining)
+        {
+            while(remaining > 0)
+            {
+                const auto written = send(client_sock, bytes, remaining, MSG_NOSIGNAL);
+                if(written <= 0)
+                {
+                    return(false);
+                }
+                bytes += written;
+                remaining -= static_cast<unsigned int>(written);
+            }
+            return(true);
+        };
+
+        sent = send_all(reinterpret_cast<const char*>(&header), sizeof(header)) && send_all(data, size);
+    }
+
+    receive_lock.lock();
+    if(sent)
+    {
+        receive_queue_cv.wait_for(receive_lock, 2s, [this, generation]()
+        {
+            return(save_ack_received || receive_generation != generation);
+        });
+    }
+
+    pending_save_packet = 0;
+    return(sent && receive_generation == generation && save_ack_received && save_ack_status == NET_PACKET_STATUS_OK);
 }
 
 std::string NetworkClient::ProfileManager_DownloadProfile(std::string profile_name)
@@ -1287,15 +1339,9 @@ void NetworkClient::SettingsManager_ModifySettings(std::string settings_json_str
     send_in_progress.unlock();
 }
 
-void NetworkClient::SettingsManager_SaveSettings()
+bool NetworkClient::SettingsManager_SaveSettings()
 {
-    NetPacketHeader request_hdr;
-
-    InitNetPacketHeader(&request_hdr, 0, NET_PACKET_ID_SETTINGSMANAGER_SAVE_SETTINGS, 0);
-
-    send_in_progress.lock();
-    send(client_sock, (char *)&request_hdr, sizeof(NetPacketHeader), MSG_NOSIGNAL);
-    send_in_progress.unlock();
+    return(SendSaveRequest(NET_PACKET_ID_SETTINGSMANAGER_SAVE_SETTINGS, nullptr, 0));
 }
 
 void NetworkClient::SettingsManager_SetSettings(std::string settings_json_str)
@@ -2061,6 +2107,23 @@ void NetworkClient::ListenThreadFunction()
         {
             case NET_PACKET_ID_REQUEST_PROTOCOL_VERSION:
                 ProcessReply_ProtocolVersion(header.pkt_size, data);
+                break;
+
+            case NET_PACKET_ID_ACK:
+                if(header.pkt_size == sizeof(NetPacketAck))
+                {
+                    NetPacketAck ack;
+                    memcpy(&ack, data, sizeof(ack));
+
+                    std::lock_guard<std::mutex> lock(receive_queue_mutex);
+                    if(listen_generation == receive_generation && header.pkt_dev_id == save_request_id
+                    && pending_save_packet != 0 && ack.acked_pkt_id == pending_save_packet)
+                    {
+                        save_ack_status = ack.status;
+                        save_ack_received = true;
+                        receive_queue_cv.notify_all();
+                    }
+                }
                 break;
 
             case NET_PACKET_ID_LOGMANAGER_LOGGED_ENTRY:

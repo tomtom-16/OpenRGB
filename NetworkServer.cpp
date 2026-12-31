@@ -2620,10 +2620,14 @@ NetPacketStatus NetworkServer::ProcessRequest_SettingsManager_SaveSettings(Netwo
         return(NET_PACKET_STATUS_ERROR_NOT_ALLOWED);
     }
 
+    if(auto* local_settings = dynamic_cast<SettingsManager*>(settings_manager))
+    {
+        return(local_settings->SaveSettingsFile() ? NET_PACKET_STATUS_OK : NET_PACKET_STATUS_ERROR_GENERIC);
+    }
+
     if(settings_manager != NULL)
     {
         settings_manager->SaveSettings();
-
         return(NET_PACKET_STATUS_OK);
     }
 
@@ -2697,9 +2701,7 @@ NetPacketStatus NetworkServer::ProcessRequest_RGBController_AddSegment(NetworkCl
     /*-----------------------------------------------------*\
     | Save configuration                                    |
     \*-----------------------------------------------------*/
-    profile_manager->SaveConfiguration();
-
-    return(NET_PACKET_STATUS_OK);
+    return(profile_manager->SaveConfiguration() ? NET_PACKET_STATUS_OK : NET_PACKET_STATUS_ERROR_GENERIC);
 }
 
 NetPacketStatus NetworkServer::ProcessRequest_RGBController_ClearSegments(NetworkClientInfo* client_info, unsigned int data_size, unsigned char* data_ptr, unsigned int controller_id)
@@ -2751,9 +2753,7 @@ NetPacketStatus NetworkServer::ProcessRequest_RGBController_ClearSegments(Networ
     /*-----------------------------------------------------*\
     | Save configuration                                    |
     \*-----------------------------------------------------*/
-    profile_manager->SaveConfiguration();
-
-    return(NET_PACKET_STATUS_OK);
+    return(profile_manager->SaveConfiguration() ? NET_PACKET_STATUS_OK : NET_PACKET_STATUS_ERROR_GENERIC);
 }
 
 NetPacketStatus NetworkServer::ProcessRequest_RGBController_ConfigureZone(NetworkClientInfo* client_info, unsigned int data_size, unsigned char* data_ptr, unsigned int controller_id)
@@ -2824,9 +2824,7 @@ NetPacketStatus NetworkServer::ProcessRequest_RGBController_ConfigureZone(Networ
     /*-----------------------------------------------------*\
     | Save configuration                                    |
     \*-----------------------------------------------------*/
-    profile_manager->SaveConfiguration();
-
-    return(NET_PACKET_STATUS_OK);
+    return(profile_manager->SaveConfiguration() ? NET_PACKET_STATUS_OK : NET_PACKET_STATUS_ERROR_GENERIC);
 }
 
 NetPacketStatus NetworkServer::ProcessRequest_RGBController_ResizeZone(NetworkClientInfo* client_info, unsigned int data_size, unsigned char* data_ptr, unsigned int controller_id)
@@ -2884,9 +2882,7 @@ NetPacketStatus NetworkServer::ProcessRequest_RGBController_ResizeZone(NetworkCl
     /*-----------------------------------------------------*\
     | Save configuration                                    |
     \*-----------------------------------------------------*/
-    profile_manager->SaveConfiguration();
-
-    return(NET_PACKET_STATUS_OK);
+    return(profile_manager->SaveConfiguration() ? NET_PACKET_STATUS_OK : NET_PACKET_STATUS_ERROR_GENERIC);
 }
 
 NetPacketStatus NetworkServer::ProcessRequest_RGBController_ConfigureDevice(NetworkClientInfo* client_info, unsigned int data_size, unsigned char* data_ptr, unsigned int controller_id)
@@ -2949,9 +2945,7 @@ NetPacketStatus NetworkServer::ProcessRequest_RGBController_ConfigureDevice(Netw
     /*-----------------------------------------------------*\
     | Save configuration                                    |
     \*-----------------------------------------------------*/
-    profile_manager->SaveConfiguration();
-
-    return(NET_PACKET_STATUS_OK);
+    return(profile_manager->SaveConfiguration() ? NET_PACKET_STATUS_OK : NET_PACKET_STATUS_ERROR_GENERIC);
 }
 
 NetPacketStatus NetworkServer::ProcessRequest_RGBController_SetCustomMode(NetworkClientInfo* client_info, unsigned int controller_id)

@@ -8,6 +8,7 @@
 |   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
+#include <QMessageBox>
 #include <QTreeWidgetItem>
 #include "OpenRGBFont.h"
 #include "OpenRGBProfileEditorDialog.h"
@@ -336,7 +337,11 @@ bool OpenRGBProfileEditorDialog::show()
         }
 
 
-        ResourceManager::get()->GetProfileManager()->SaveProfileCustom(profile_name, rgb_controllers, rgb_color, base_color_enabled, enabled_plugins);
+        if(!ResourceManager::get()->GetProfileManager()->SaveProfileCustom(profile_name, rgb_controllers, rgb_color, base_color_enabled, enabled_plugins))
+        {
+            QMessageBox::warning(this, tr("Save Profile"), tr("The profile could not be saved."));
+            return(false);
+        }
         return(true);
     }
 }

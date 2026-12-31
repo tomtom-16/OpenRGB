@@ -73,6 +73,7 @@ public:
 
     void                        LoadSettings(const filesystem::path& filename);
     void                        SaveSettings();
+    bool                        SaveSettingsFile();
 
     /*-----------------------------------------------------*\
     | Callback Registration Functions                       |

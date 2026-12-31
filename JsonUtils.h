@@ -18,5 +18,6 @@ public:
     static bool JsonGetBool(nlohmann::json& val, std::string key, bool dft = false);
     static int  JsonGetInt(nlohmann::json& val, std::string key, int dft = 0);
     static std::string JsonGetString(nlohmann::json& val, std::string key, std::string dft = "", bool allow_empty = true);
+    static bool WriteFileAtomically(const std::string& filename, const nlohmann::json& data);
     static bool JsonParse(std::string json_string, nlohmann::json& json_ref);
 };

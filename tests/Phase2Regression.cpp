@@ -14,6 +14,13 @@
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <csignal>
+#include <fstream>
+#include <sys/resource.h>
+#include <arpa/inet.h>
+#include <unistd.h>
+#include <chrono>
+#include <thread>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -32,6 +39,8 @@
 #include "DetectionManager.h"
 #include "DeviceView.h"
 #include "NetworkProtocol.h"
+#include "NetworkClient.h"
+#include "NetworkServer.h"
 #include "OpenRGBDeviceEditorDialog.h"
 #include "OpenRGBDevicePage.h"
 #include "OpenRGBDialog.h"
@@ -923,6 +932,104 @@ static void TestSegmentCancellation()
             "UI-002 cancellation discards the edit");
 }
 
+static void TestProfileWrites()
+{
+    QTemporaryDir directory;
+    Require(directory.isValid(), "PROFILE-001 temporary directory");
+    const filesystem::path root = directory.path().toStdString();
+    ProfileManager profiles(root);
+
+    filesystem::create_directory(root / "profiles" / "blocked.json");
+    Require(!profiles.SaveProfileFromJSON({{"profile_name", "blocked"}}), "PROFILE-001 reject directory destination");
+    Require(!profiles.SaveProfileCustom("blocked", {}, 0, false, {}), "PROFILE-001 propagate custom save failure");
+    Require(!profiles.SaveProfile("blocked"), "PROFILE-001 propagate normal save failure");
+    Require(!profiles.SaveProfileFromPlugin("blocked", "test", true), "PROFILE-001 propagate plugin save failure");
+    filesystem::create_directory(root / "Configuration.json");
+    Require(!profiles.SaveConfiguration(), "PROFILE-001 propagate configuration save failure");
+
+    const json initial = {{"profile_name", "fixture"}, {"base_color", 123}};
+    Require(profiles.SaveProfileFromJSON(initial), "PROFILE-001 write original fixture");
+    json invalid = initial;
+    invalid["invalid"] = std::string(1, char(0xff));
+    Require(!profiles.SaveProfileFromJSON(invalid) && profiles.ReadProfileJSON("fixture") == initial,
+            "PROFILE-001 preserve previous file on serialization failure");
+    json large = initial;
+    large["padding"] = std::string(16384, 'a');
+    struct rlimit original_limit;
+    Require(getrlimit(RLIMIT_FSIZE, &original_limit) == 0, "PROFILE-001 read file-size limit");
+    struct rlimit small_limit = original_limit;
+    small_limit.rlim_cur = 256;
+    auto old_handler = std::signal(SIGXFSZ, SIG_IGN);
+    const int limit_set = setrlimit(RLIMIT_FSIZE, &small_limit);
+    const bool saved = limit_set == 0 && profiles.SaveProfileFromJSON(large);
+    const int limit_reset = setrlimit(RLIMIT_FSIZE, &original_limit);
+    std::signal(SIGXFSZ, old_handler);
+    Require(limit_set == 0 && limit_reset == 0, "PROFILE-001 configure a short write");
+    Require(!saved && profiles.ReadProfileJSON("fixture") == initial,
+            "PROFILE-001 partial write must preserve the previous JSON");
+    Require(profiles.SaveProfileFromJSON(large) && profiles.ReadProfileJSON("fixture") == large,
+            "PROFILE-001 a subsequent atomic replacement succeeds");
+    std::ofstream(root / "profiles" / "incomplete.json") << "{";
+    Require(profiles.ReadProfileJSON("incomplete").empty(), "PROFILE-001 incomplete JSON is unreadable");
+}
+
+static unsigned short AvailableLoopbackPort()
+{
+    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+    Require(fd >= 0, "Loopback test socket");
+    sockaddr_in address = {};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t address_size = sizeof(address);
+    const bool ready = bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0
+                    && getsockname(fd, reinterpret_cast<sockaddr*>(&address), &address_size) == 0;
+    close(fd);
+    Require(ready, "Loopback test ephemeral port");
+    return(ntohs(address.sin_port));
+}
+
+static void TestProfileSaveAcknowledgement()
+{
+    QTemporaryDir directory;
+    Require(directory.isValid(), "PROFILE-001 temporary server directory");
+    const filesystem::path root = directory.path().toStdString();
+    ProfileManager profiles(root);
+    SettingsManager settings;
+    settings.LoadSettings(root / "settings.json");
+
+    NetworkServer server;
+    server.SetHost("127.0.0.1");
+    server.SetPort(AvailableLoopbackPort());
+    server.SetProfileManager(&profiles);
+    server.SetSettingsManager(&settings);
+    server.StartServer();
+    Require(server.GetOnline(), "PROFILE-001 loopback server started");
+
+    NetworkClient client;
+    client.SetIP("127.0.0.1");
+    client.SetPort(server.GetPort());
+    client.RequestLocalClient(true);
+    client.StartClient();
+    for(int attempt = 0; attempt < 400 && !(client.GetLocal() && client.GetSupportsProfileManagerAPI()); attempt++)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    Require(client.GetLocal() && client.GetSupportsProfileManagerAPI(), "PROFILE-001 loopback negotiated local profile API");
+
+    const std::string profile = R"({"profile_name":"loopback"})";
+    filesystem::create_directory(root / "profiles" / "loopback.json");
+    filesystem::create_directory(root / "settings.json");
+    Require(!client.ProfileManager_UploadProfile(profile), "PROFILE-001 client receives failed profile write");
+    Require(!client.SettingsManager_SaveSettings(), "PROFILE-001 client receives failed settings write");
+
+    filesystem::remove(root / "profiles" / "loopback.json");
+    filesystem::remove(root / "settings.json");
+    Require(client.ProfileManager_UploadProfile(profile) && profiles.ReadProfileJSON("loopback")["profile_name"] == "loopback",
+            "PROFILE-001 client receives successful profile commit");
+    Require(client.SettingsManager_SaveSettings() && filesystem::is_regular_file(root / "settings.json"),
+            "PROFILE-001 client receives successful settings commit");
+}
+
 int main(int argc, char** argv)
 {
     QTemporaryDir directory;
@@ -947,6 +1054,17 @@ int main(int argc, char** argv)
             TestSegmentCancellation();
             return(0);
         }
+        if(argc == 2 && std::strcmp(argv[1], "PROFILE-001") == 0)
+        {
+            TestProfileWrites();
+            return(0);
+        }
+        if(argc == 2 && std::strcmp(argv[1], "PROFILE-001-LOOPBACK") == 0)
+        {
+            TestProfileSaveAcknowledgement();
+            std::puts("PASS PROFILE-001 local save acknowledgements");
+            return(0);
+        }
         TestHIDInitialization();
         std::puts("PASS D1/D2 Aura HID initialization and mapping");
         TestSizesAndPersistence();
@@ -959,6 +1077,8 @@ int main(int argc, char** argv)
         std::puts("PASS L3 color type changes on a generic controller");
         TestLEDViewMatrixSegment();
         std::puts("PASS L6 matrix segment geometry");
+        TestProfileWrites();
+        std::puts("PASS PROFILE-001 atomic profile writes");
         TestSegmentRemoval();
         TestSegmentCancellation();
         std::puts("PASS UI-001/UI-002 segment removal and cancellation");
