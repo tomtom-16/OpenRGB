@@ -25,3 +25,7 @@ La phase 1 s'arrête aux documents d'audit. Les étapes ci-dessous sont soumises
 Appliquer la limite de 500 LED cumulées sur les trois connecteurs de la B660-F au flux de configuration de ce modèle, avec validation des anciennes configurations et message exploitable en cas de dépassement. Préserver les limites individuelles déjà déclarées par les autres périphériques. La consommation réelle dépend des rubans et de leur alimentation. [Manuel ASUS, p. 1-14](https://dlcdnets.asus.com/pub/ASUS/mb/LGA1700/ROG%20STRIX%20B660-F%20GAMING%20WIFI/E19230_ROG_STRIX_B660-F_GAMING_WIFI_UM_WEB.pdf#page=28).
 
 La première livraison doit fonctionner avec les commandes déjà implémentées dans le dépôt et se valider avec le firmware en place. Documenter les performances mesurées avant d'arrêter une cadence par défaut.
+
+## Point d'arrêt de la phase 2
+
+Les correctifs d'initialisation, d'édition et de taille ainsi que le banc sans matériel sont documentés dans le [rapport de phase 2](PHASE_2_REPORT.md). La [qualification Windows](WINDOWS_VALIDATION.md) reste à exécuter. La phase 3 est soumise à une nouvelle validation du propriétaire. La conception du moteur d'effets pourra s'appuyer sur l'interface Direct déjà utilisée par les contrôleurs compatibles, avec qualification matérielle par périphérique.

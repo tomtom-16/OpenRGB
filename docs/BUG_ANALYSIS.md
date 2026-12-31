@@ -39,3 +39,13 @@
 | P2 | Aura pose les capacités ARGB au premier appel à `SetupZones`. `SetGen1` demande Direct à tous les canaux d'effets connus. Le mode courant de l'adaptateur est ensuite initialisé au premier envoi ou par changement explicite, et les envois de mode sautent les zones vides. Les retours d'écriture du chemin Direct ne sont pas traités. [Flags](../Controllers/AsusAuraUSBController/AsusAuraUSBController/RGBController_AsusAuraUSB.cpp#L197), [Gen1](../Controllers/AsusAuraUSBController/AsusAuraUSBController/AsusAuraMainboardController.cpp#L132), [mode et sorties](../Controllers/AsusAuraUSBController/AsusAuraUSBController/RGBController_AsusAuraUSB.cpp#L311), [écriture](../Controllers/AsusAuraUSBController/AsusAuraUSBController/AsusAuraUSBController.cpp#L221). | Vérifier les transitions zéro vers taille positive et retour en Direct après mode matériel. Vérifier si des écritures échouent ou si une zone réactivée conserve un état matériel précédent. |
 
 Aucun des scénarios n'a été exécuté sur la B660-F pendant l'audit. Le défaut d'état du bouton et la validation insuffisante des lectures sont indépendamment établis par le code. Le lien avec chaque incident utilisateur demande de relever le mode, la sélection, la configuration et le log lors du défaut.
+
+## Suite donnée en phase 2
+
+| Constat de phase 1 | Correctif et vérification |
+| --- | --- |
+| Auto-destruction au milieu du constructeur Aura USB | Propriété unique du handle et de l'adaptateur, contrôle des longueurs et propagation de l'échec au détecteur. Les lectures facultatives ont un repli explicite. Cas D1 et D2. |
+| État du bouton incohérent avec le clic, sélection périmée | Prédicat commun et index résolus à partir de la liste de zones, édition des zones configurables en Direct et en mode matériel, fermeture de l'éditeur avec son propriétaire. Cas Q1 à Q3 et X1. |
+| Plafond de 500 LED par zone sans plafond cumulé | Plafond partagé pour le PID et le nom de carte de la B660-F, contrôle à la mutation et validation des configurations avant restauration. Cas C1 et C2. |
+
+La correspondance physique des prises, les retours du firmware réel et la compatibilité des autres variantes matérielles restent à relever. [Procédure Windows](WINDOWS_VALIDATION.md).

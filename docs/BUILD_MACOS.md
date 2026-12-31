@@ -42,3 +42,9 @@ Le lancement vérifie l'ouverture de l'interface dans un répertoire de configur
 ## Variante CI et déploiement
 
 La CI appelle `./scripts/build-macos.sh qt6 arm` ou `qt6 intel` depuis la racine. Elle décrit aussi des variantes Qt 5. Le script construit dans le dépôt, copie des frameworks supplémentaires pour la compatibilité Effects et lance `macdeployqt` avec une identité de signature `OpenRGB`. Pour le test local ci-dessus, le bundle peut utiliser les dépendances installées. Pour le distribuer, vérifier la résolution des frameworks et bibliothèques sur un Mac propre et la signature avec l'identité de distribution retenue. [CI arm64](../.gitlab-ci.yml#L620), [CI Intel](../.gitlab-ci.yml#L652), [script](../scripts/build-macos.sh#L12), [packaging](../scripts/build-macos.sh#L56), [déploiement Qt](https://doc.qt.io/qt-6.8/deployment.html).
+
+## Résultat de phase 2
+
+Le build de référence et le build corrigé ont utilisé Qt 5.15.19 arm64 avec qmake 3.1 et Apple Clang 21. Le lien du projet résout `mbedtls@3` par son préfixe Homebrew, même si une autre version de mbedTLS est liée dans `/opt/homebrew`. Le pilote HIDAPI standard est utilisé sur cet hôte. Consultez les commandes exécutées, la version effective des dépendances et les avertissements de déploiement dans le [rapport de phase 2](PHASE_2_REPORT.md).
+
+Pour un essai isolé, définir aussi `XDG_CONFIG_HOME` dans un répertoire temporaire accessible en écriture. OpenRGB initialise son répertoire de configuration avant de traiter l'option `--config`. Le test GUI natif nécessite une session macOS qui peut accéder aux services de fenêtres.

@@ -37,3 +37,7 @@ Utiliser le répertoire produit par la recette choisie. Vérifier la machine x64
 mkdir "%TEMP%\OpenRGB-audit-clean"
 "OpenRGB Windows 64-bit\OpenRGB.exe" --gui --nodetect --noautoconnect --config "%TEMP%\OpenRGB-audit-clean"
 ```
+
+## Qualification de phase 2
+
+La procédure sur la carte B660-F couvre la collecte des diagnostics HID, les transitions de mode, l'éditeur, la persistance et le repérage physique des trois prises. [Validation Windows 11](WINDOWS_VALIDATION.md).
