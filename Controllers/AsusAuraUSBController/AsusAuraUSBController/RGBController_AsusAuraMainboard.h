@@ -14,10 +14,12 @@
 #include "RGBController_AsusAuraUSB.h"
 #include "AsusAuraMainboardController.h"
 
+#define AURA_MOTHERBOARD_3_PID 0x19AF
+
 class RGBController_AuraMainboard : public RGBController_AuraUSB
 {
 public:
-    RGBController_AuraMainboard(AuraMainboardController* controller_ptr);
+    RGBController_AuraMainboard(AuraMainboardController* controller_ptr, unsigned short product_id);
 
     void        DeviceSaveMode();
 

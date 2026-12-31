@@ -23,21 +23,29 @@
         AMD and Intel mainboards from the x570 chipset onwards.
 \*-------------------------------------------------------------------*/
 
-RGBController_AuraMainboard::RGBController_AuraMainboard(AuraMainboardController* controller_ptr) :
+RGBController_AuraMainboard::RGBController_AuraMainboard(AuraMainboardController* controller_ptr, unsigned short product_id) :
     RGBController_AuraUSB(controller_ptr)
 {
     description = "ASUS Aura USB Mainboard Device";
+    const bool is_b660f = product_id == AURA_MOTHERBOARD_3_PID && name == "ASUS ROG STRIX B660-F GAMING WIFI";
 
     /*-------------------------------------------------------*\
     | Add manual save flag to all modes except direct mode    |
     \*-------------------------------------------------------*/
     for(unsigned int mode_idx = 0; mode_idx < modes.size(); mode_idx++)
     {
-        mode Mode = modes[mode_idx];
-        if(Mode.value != AURA_MODE_DIRECT)
+        mode& effect = modes[mode_idx];
+        if(effect.value != AURA_MODE_DIRECT)
         {
-            Mode.flags |= MODE_FLAG_MANUAL_SAVE;
-            modes[mode_idx] = Mode;
+            effect.flags |= MODE_FLAG_MANUAL_SAVE;
+        }
+
+        if(is_b660f && (effect.value == AURA_MODE_BREATHING
+                    || effect.value == AURA_MODE_FLASHING
+                    || effect.value == AURA_MODE_CHASE_FADE
+                    || effect.value == AURA_MODE_CHASE))
+        {
+            effect.colors[0] = ToRGBColor(32, 32, 32);
         }
     }
 }

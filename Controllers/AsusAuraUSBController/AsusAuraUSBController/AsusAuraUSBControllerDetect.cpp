@@ -29,7 +29,6 @@
 #define AURA_ADDRESSABLE_4_PID                      0x18A5
 #define AURA_MOTHERBOARD_1_PID                      0x18F3
 #define AURA_MOTHERBOARD_2_PID                      0x1939
-#define AURA_MOTHERBOARD_3_PID                      0x19AF
 #define AURA_MOTHERBOARD_4_PID                      0x1AA6
 #define AURA_MOTHERBOARD_5_PID                      0x1BED
 #define AURA_LIQUID_COOLER_1_PID                    0x1B29
@@ -99,7 +98,7 @@ DetectedControllers DetectAsusAuraUSBMotherboards(hid_device_info* info, const s
         {
             DMIInfo                      dmi;
             AuraMainboardController*     controller         = new AuraMainboardController(dev, info->path, "ASUS " + dmi.getMainboard());
-            RGBController_AuraMainboard* rgb_controller     = new RGBController_AuraMainboard(controller);
+            RGBController_AuraMainboard* rgb_controller     = new RGBController_AuraMainboard(controller, info->product_id);
 
             detected_controllers.push_back(rgb_controller);
         }
@@ -129,7 +128,7 @@ DetectedControllers DetectAsusAuraUSBLiquidCoolers(hid_device_info* info, const 
             | the Aura USB mainboard controllers                    |
             \*-----------------------------------------------------*/
             AuraMainboardController*     controller         = new AuraMainboardController(dev, info->path, name);
-            RGBController_AuraMainboard* rgb_controller     = new RGBController_AuraMainboard(controller);
+            RGBController_AuraMainboard* rgb_controller     = new RGBController_AuraMainboard(controller, info->product_id);
 
             detected_controllers.push_back(rgb_controller);
         }
