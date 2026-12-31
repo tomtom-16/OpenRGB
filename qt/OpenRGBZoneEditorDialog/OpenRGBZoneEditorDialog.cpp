@@ -15,6 +15,7 @@
 #include <QFileDialog>
 #include <QLineEdit>
 #include <QListWidgetItem>
+#include <QStringList>
 #include <nlohmann/json.hpp>
 #include "OpenRGBDynamicSettingsWidget.h"
 #include <QPointer>
@@ -29,6 +30,21 @@
 static void Callback(void* this_ptr, std::string key, nlohmann::json settings)
 {
     ((OpenRGBZoneEditorDialog*)this_ptr)->OnSettingChanged(key, settings);
+}
+
+static QStringList ZoneTypeNames()
+{
+    // Both selectors use the index as the zone_type value.
+    return
+    {
+        OpenRGBZoneEditorDialog::tr("Single"),
+        OpenRGBZoneEditorDialog::tr("Linear"),
+        OpenRGBZoneEditorDialog::tr("Matrix"),
+        OpenRGBZoneEditorDialog::tr("Linear Loop"),
+        OpenRGBZoneEditorDialog::tr("Matrix Loop X"),
+        OpenRGBZoneEditorDialog::tr("Matrix Loop Y"),
+        OpenRGBZoneEditorDialog::tr("Segmented")
+    };
 }
 
 OpenRGBZoneEditorDialog::OpenRGBZoneEditorDialog(RGBController* edit_dev_ptr, unsigned int edit_zone_idx_val, QWidget *parent) :
@@ -99,13 +115,7 @@ OpenRGBZoneEditorDialog::OpenRGBZoneEditorDialog(RGBController* edit_dev_ptr, un
     | Initialize zone type                                  |
     \*-----------------------------------------------------*/
     ui->ComboBoxZoneType->blockSignals(true);
-    ui->ComboBoxZoneType->addItem("Single");
-    ui->ComboBoxZoneType->addItem("Linear");
-    ui->ComboBoxZoneType->addItem("Matrix");
-    ui->ComboBoxZoneType->addItem("Linear Loop");
-    ui->ComboBoxZoneType->addItem("Matrix Loop X");
-    ui->ComboBoxZoneType->addItem("Matrix Loop Y");
-    ui->ComboBoxZoneType->addItem("Segmented");
+    ui->ComboBoxZoneType->addItems(ZoneTypeNames());
 
     ui->ComboBoxZoneType->setCurrentIndex(edit_dev->GetZoneType(edit_zone_idx));
     ui->ComboBoxZoneType->blockSignals(false);
@@ -116,7 +126,7 @@ OpenRGBZoneEditorDialog::OpenRGBZoneEditorDialog(RGBController* edit_dev_ptr, un
     }
     else if(edit_zone.flags & ZONE_FLAG_MANUALLY_CONFIGURED_TYPE)
     {
-        ui->LabelZoneType->setText("Zone Type (*):");
+        ui->LabelZoneType->setText(tr("Zone Type (*):"));
     }
 
     /*-----------------------------------------------------*\
@@ -500,13 +510,7 @@ void OpenRGBZoneEditorDialog::AddSegmentRowInternal(QString name, unsigned int l
     /*-----------------------------------------------------*\
     | Set up segment type combo box                         |
     \*-----------------------------------------------------*/
-    combobox_type->addItem("Single");
-    combobox_type->addItem("Linear");
-    combobox_type->addItem("Matrix");
-    combobox_type->addItem("Linear Loop");
-    combobox_type->addItem("Matrix Loop X");
-    combobox_type->addItem("Matrix Loop Y");
-    combobox_type->addItem("Segmented");
+    combobox_type->addItems(ZoneTypeNames());
 
     combobox_type->setCurrentIndex(type);
 
@@ -952,7 +956,7 @@ void OpenRGBZoneEditorDialog::on_ComboBoxZoneType_currentIndexChanged(int /*inde
     if((edit_zone.flags & ZONE_FLAG_MANUALLY_CONFIGURED_TYPE) == 0)
     {
         edit_zone.flags |= ZONE_FLAG_MANUALLY_CONFIGURED_TYPE;
-        ui->LabelZoneType->setText("Zone Type (*):");
+        ui->LabelZoneType->setText(tr("Zone Type (*):"));
     }
 }
 

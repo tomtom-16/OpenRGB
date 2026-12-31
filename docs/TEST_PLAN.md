@@ -39,6 +39,8 @@ Le test Linux utilise une chaîne C++17/qmake et Qt Widgets, libusb, HIDAPI et m
 
 ## Exécution du banc de phase 2
 
+Pour Q2 en français, le banc charge le catalogue embarqué et vérifie les sept libellés, leur ordre et le type sélectionné dans les listes de zone et de segment.
+
 Depuis un répertoire de build distinct, utiliser le kit qmake du projet avec `CONFIG+=phase2_regression`. Le binaire de test remplace le point d'entrée normal et utilise un backend HID en mémoire. Sur macOS, son chemin est `OpenRGBPhase2Tests.app/Contents/MacOS/OpenRGBPhase2Tests`. Le runner configure un dossier temporaire et expose des erreurs HID, trois zones ARGB, une zone fixe facultative et les vrais modes et widgets Qt. Le [rapport](PHASE_2_REPORT.md) détaille les cas exécutés et les limites de cette couverture. La [procédure Windows](WINDOWS_VALIDATION.md) couvre les essais H1 et H2 avec une carte et des rubans.
 
 ## Phase 2.1 — Vue graphique des LED

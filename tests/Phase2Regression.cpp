@@ -33,10 +33,13 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSpinBox>
+#include <QStringList>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTcpServer>
 #include <QTemporaryDir>
+#include <QTranslator>
+#include <QTreeWidget>
 #ifdef _WIN32
 #include <qt_windows.h>
 #endif
@@ -939,6 +942,41 @@ static void TestSegmentCancellation()
             "UI-002 cancellation discards the edit");
 }
 
+static void TestFrenchZoneAndSegmentTypes()
+{
+    QTranslator translator;
+    Require(translator.load(":/i18n/OpenRGB_fr_FR.qm"), "Q2 French catalog is available");
+    Require(QApplication::installTranslator(&translator), "Q2 French catalog is installed");
+
+    auto board = MakeBoard(false);
+    OpenRGBZoneEditorDialog editor(board.get(), 0);
+    auto* zone_types = editor.findChild<QComboBox*>("ComboBoxZoneType");
+    auto* segments = editor.findChild<QTreeWidget*>("SegmentsTreeWidget");
+    auto* add = editor.findChild<QPushButton*>("AddSegmentButton");
+    Require(zone_types && segments && add && add->isEnabled(), "Q2 type editor controls");
+    add->click();
+    auto* row = segments->topLevelItem(0);
+    Require(row, "Q2 segment added");
+    auto* segment_types = qobject_cast<QComboBox*>(segments->itemWidget(row, 1));
+
+    const QStringList expected =
+    {
+        QStringLiteral("Unique"), QStringLiteral("Linéaire"), QStringLiteral("Matrice"),
+        QStringLiteral("Linéaire en boucle"), QStringLiteral("Matrice en boucle sur X"),
+        QStringLiteral("Matrice en boucle sur Y"), QStringLiteral("Segmenté")
+    };
+    Require(segment_types && zone_types->count() == expected.size() && segment_types->count() == expected.size(),
+            "Q2 both selectors offer all zone types");
+    for(int index = 0; index < zone_types->count(); index++)
+    {
+        Require(zone_types->itemText(index) == expected[index] && segment_types->itemText(index) == expected[index],
+                "Q2 translated zone and segment types preserve their index");
+    }
+    Require(zone_types->currentIndex() == static_cast<int>(board->GetZoneType(0))
+            && segment_types->currentIndex() == ZONE_TYPE_LINEAR,
+            "Q2 both selectors retain the configured type");
+}
+
 static void TestProfileWrites()
 {
     QTemporaryDir directory;
@@ -1363,6 +1401,8 @@ int main(int argc, char** argv)
         std::puts("PASS C1/C2/R1 zone sizes, persistence and Direct reports");
         TestZoneEditor();
         std::puts("PASS Q1/Q2/Q3/X1 zone editors and device changes");
+        TestFrenchZoneAndSegmentTypes();
+        std::puts("PASS Q2 French zone and segment types");
         TestLEDView();
         std::puts("PASS L1-L5 LED view state, drawing and lifecycle");
         TestLEDViewColorType();
