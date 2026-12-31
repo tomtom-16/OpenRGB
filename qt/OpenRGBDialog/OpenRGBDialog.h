@@ -94,7 +94,9 @@ private:
 
     PluginManager *                 plugin_manager      = nullptr;
 
-    bool                            device_view_showing = false;
+    bool                            device_view_requested = false;
+    bool                            device_view_suspended = false;
+    bool                            show_led_view_by_default = false;
     bool                            force_compact_tabs  = false;
     bool                            ShowI2CTools        = false;
     bool                            plugins_loaded      = false;
@@ -156,8 +158,8 @@ private:
 
     void TogglePluginsVisibility(int, QTabWidget*);
 
-    void ShowLEDView();
-    void HideLEDView();
+    void UpdateLEDViews();
+    void UpdateLEDViewButton();
 
     void OnSuspend() override;
     void OnResume() override;
@@ -188,7 +190,7 @@ private slots:
     void on_ProfileSelected();
     void on_ProfileBox_currentIndexChanged(int index);
     void on_ButtonDeleteProfile_clicked();
-    void on_ButtonToggleDeviceView_clicked();
+    void on_ButtonToggleDeviceView_clicked(bool checked);
     void on_ButtonStopDetection_clicked();
     void on_ButtonRescan_clicked();
     void on_ActionSaveProfile_triggered();

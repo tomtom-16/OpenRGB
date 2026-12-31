@@ -37,8 +37,9 @@ public:
     /*-----------------------------------------------------*\
     | Device View Functions                                 |
     \*-----------------------------------------------------*/
-    void HideDeviceView();
-    void ShowDeviceView();
+    void SetDeviceViewRequested(bool requested);
+    bool CanShowDeviceView() const;
+    bool IsDeviceViewOpen() const;
 
 private:
     /*-----------------------------------------------------*\
@@ -61,7 +62,8 @@ private:
     /*-----------------------------------------------------*\
     | Flags                                                 |
     \*-----------------------------------------------------*/
-    bool DeviceViewShowing  = false;
+    bool device_view_requested = false;
+    const char* device_view_refusal = nullptr;
     bool HexFormatRGB       = true;
     bool InvertedBrightness = false;
     bool InvertedSpeed      = false;
@@ -77,6 +79,7 @@ private:
     /*-----------------------------------------------------*\
     | UI Update Functions                                   |
     \*-----------------------------------------------------*/
+    void UpdateDeviceView(bool request_changed = false);
     void UpdateColor();
     void UpdateColorUi();
     void UpdateDevice();
@@ -141,6 +144,7 @@ private slots:
     void on_ZoneBox_currentIndexChanged(int index);
 
 signals:
+    void DeviceViewStateChanged();
     void RefreshList();
     void SetAllDevices(unsigned char red, unsigned char green, unsigned char blue);
 };

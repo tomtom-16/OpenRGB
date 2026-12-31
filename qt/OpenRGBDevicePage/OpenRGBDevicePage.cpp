@@ -228,71 +228,77 @@ void OpenRGBDevicePage::SetCustomMode(unsigned char red, unsigned char green, un
 /*---------------------------------------------------------*\
 | Device View Functions                                     |
 \*---------------------------------------------------------*/
-void OpenRGBDevicePage::HideDeviceView()
+void OpenRGBDevicePage::SetDeviceViewRequested(bool requested)
 {
-    /*-----------------------------------------------------*\
-    | Set device view showing flag to False                 |
-    \*-----------------------------------------------------*/
-    DeviceViewShowing = false;
-
-    /*-----------------------------------------------------*\
-    | Hide device view                                      |
-    \*-----------------------------------------------------*/
-    ui->DeviceViewBoxFrame->hide();
+    bool changed = device_view_requested != requested;
+    device_view_requested = requested;
+    UpdateDeviceView(changed);
 }
 
-void OpenRGBDevicePage::ShowDeviceView()
+bool OpenRGBDevicePage::CanShowDeviceView() const
 {
-    /*-----------------------------------------------------*\
-    | Determine the selected mode                           |
-    \*-----------------------------------------------------*/
-    bool            selected_zone_mode;
-    int             selected_mode;
+    return device_view_refusal == nullptr;
+}
 
-    GetSelectedMode(&selected_zone_mode, &selected_mode);
+bool OpenRGBDevicePage::IsDeviceViewOpen() const
+{
+    return !ui->DeviceViewBoxFrame->isHidden();
+}
 
-    /*-----------------------------------------------------*\
-    | Determine what is selected, either all zones, a zone, |
-    | or a segment                                          |
-    \*-----------------------------------------------------*/
-    bool            selected_all_zones;
-    int             selected_zone;
-    int             selected_segment;
+void OpenRGBDevicePage::UpdateDeviceView(bool request_changed)
+{
+    bool all_zones;
+    int zone;
+    int segment;
+    GetSelectedZone(&all_zones, &zone, &segment);
 
-    GetSelectedZone(&selected_all_zones, &selected_zone, &selected_segment);
-
-    /*-----------------------------------------------------*\
-    | Set device view showing flag to True                  |
-    \*-----------------------------------------------------*/
-    DeviceViewShowing = true;
-
-    /*-----------------------------------------------------*\
-    | Only show device view if active mode is Per-LED and   |
-    | device contains at least one LED                      |
-    \*-----------------------------------------------------*/
-    if(device->GetLEDCount() > 0)
+    bool zone_mode;
+    int mode;
+    GetSelectedMode(&zone_mode, &mode);
+    if(zone_mode && mode == -1)
     {
-        if(selected_zone_mode && (selected_mode >= 0))
-        {
-            if(device->GetZoneModeFlags(selected_zone, selected_mode) & MODE_FLAG_HAS_PER_LED_COLOR)
-            {
-                ui->DeviceViewBoxFrame->show();
-            }
-        }
-        else if(selected_zone_mode)
-        {
-            if(device->GetModeFlags(device->GetActiveMode()) & MODE_FLAG_HAS_PER_LED_COLOR)
-            {
-                ui->DeviceViewBoxFrame->show();
-            }
-        }
-        else
-        {
-            if(device->GetModeFlags(selected_mode) & MODE_FLAG_HAS_PER_LED_COLOR)
-            {
-                ui->DeviceViewBoxFrame->show();
-            }
-        }
+        zone_mode = false;
+        mode = device->GetActiveMode();
+    }
+
+    const unsigned int led_count = device->GetLEDCount();
+    const char* refusal = nullptr;
+    if(led_count == 0)
+    {
+        refusal = "device has no LEDs";
+    }
+    else if(!all_zones && zone < 0)
+    {
+        refusal = "invalid zone selection";
+    }
+    else if(mode < 0 || (unsigned int)mode >= (zone_mode ? device->GetZoneModeCount(zone) : device->GetModeCount()))
+    {
+        refusal = "no selected mode";
+    }
+    else if((zone_mode ? device->GetZoneModeColorMode(zone, mode) : device->GetModeColorMode(mode)) != MODE_COLORS_PER_LED)
+    {
+        refusal = "selected mode is not using per-LED colors";
+    }
+
+    bool availability_changed = CanShowDeviceView() != (refusal == nullptr);
+    bool visible = device_view_requested && refusal == nullptr;
+    bool visibility_changed = IsDeviceViewOpen() != visible;
+
+    if(request_changed || visibility_changed || refusal != device_view_refusal)
+    {
+        LOG_DEBUG("[LED View] %s: zone=%d segment=%d LEDs=%u requested=%d open=%d (%s)",
+                  device->GetDisplayName().c_str(), zone, segment, led_count, device_view_requested, visible,
+                  refusal ? refusal : (visible ? "ready" : "view not requested"));
+    }
+
+    device_view_refusal = refusal;
+    if(visibility_changed)
+    {
+        ui->DeviceViewBoxFrame->setVisible(visible);
+    }
+    if(availability_changed || visibility_changed)
+    {
+        emit DeviceViewStateChanged();
     }
 }
 
@@ -1494,6 +1500,8 @@ void OpenRGBDevicePage::UpdateModeList()
 
 void OpenRGBDevicePage::UpdateModeUi()
 {
+    UpdateDeviceView();
+
     /*-----------------------------------------------------*\
     | Determine the selected mode                           |
     \*-----------------------------------------------------*/
@@ -1767,24 +1775,6 @@ void OpenRGBDevicePage::UpdateModeUi()
         ui->PerLEDCheck->setChecked(false);
         ui->PerLEDCheck->setAutoExclusive(true);
         ui->PerLEDCheck->blockSignals(false);
-
-        ui->DeviceViewBoxFrame->hide();
-    }
-
-    /*-----------------------------------------------------*\
-    | Show the device view if the selected mode is a per-   |
-    | LED mode or if the selected zone mode is following    |
-    | entire device and the device mode is per-LED.         |
-    \*-----------------------------------------------------*/
-    if((per_led)
-    || ((selected_zone_mode)
-     && (selected_mode == -1)
-     && (device->GetModeColorMode(device->GetActiveMode()) == MODE_COLORS_PER_LED)))
-    {
-        if(DeviceViewShowing)
-        {
-            ui->DeviceViewBoxFrame->show();
-        }
     }
 
     if(supports_mode_specific)
@@ -2106,7 +2096,10 @@ void OpenRGBDevicePage::UpdateInterface(unsigned int update_reason)
         /*-------------------------------------------------*\
         | Update Device View                                |
         \*-------------------------------------------------*/
-        ui->DeviceViewBox->repaint();
+        if(ui->DeviceViewBox->isVisible())
+        {
+            ui->DeviceViewBox->update();
+        }
         break;
 
     case RGBCONTROLLER_UPDATE_REASON_UPDATEMODE:
@@ -2182,6 +2175,7 @@ void OpenRGBDevicePage::changeEvent(QEvent *event)
         ui->retranslateUi(this);
         UpdateZoneList();
         UpdateModeList();
+        UpdateDeviceView();
         UpdateLEDList();
     }
 }
