@@ -19,7 +19,7 @@
 class RGBController_AuraUSB : public RGBController
 {
 public:
-    RGBController_AuraUSB(AuraUSBController* controller_ptr);
+    RGBController_AuraUSB(std::unique_ptr<AuraUSBController> controller_ptr);
     ~RGBController_AuraUSB();
 
     void        SetupZones();
@@ -33,10 +33,15 @@ public:
     void        DeviceUpdateMode();
 
 protected:
-    AuraUSBController*          controller;
+    void StopAuraController();
+
+    std::unique_ptr<AuraUSBController>          controller;
 
 private:
     std::vector<unsigned int>   leds_channel;
     std::vector<unsigned int>   zones_channel;
     bool                        initializedMode;
+    int                         last_mode = 0;
+    bool                        shutdown = false;
+
 };

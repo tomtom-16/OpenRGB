@@ -24,7 +24,7 @@ enum
 class AuraAddressableController : public AuraUSBController
 {
 public:
-    AuraAddressableController(hid_device* dev_handle, const char* path, std::string dev_name);
+    AuraAddressableController(HIDHandle dev_handle, const char* path, const std::string& dev_name);
     ~AuraAddressableController();
 
     void SetChannelLEDs

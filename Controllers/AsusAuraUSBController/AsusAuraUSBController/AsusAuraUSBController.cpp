@@ -10,23 +10,19 @@
 \*---------------------------------------------------------*/
 
 #include <cstring>
+#include <stdexcept>
+#include <utility>
 #include "AsusAuraUSBController.h"
 #include "LogManager.h"
 #include "StringUtils.h"
 
-AuraUSBController::AuraUSBController(hid_device* dev_handle, const char* path, std::string dev_name)
+AuraUSBController::AuraUSBController(HIDHandle dev_handle, const char* path, const std::string& dev_name) :
+    dev(std::move(dev_handle)),
+    location(path),
+    name(dev_name)
 {
-    dev         = dev_handle;
-    location    = path;
-    name        = dev_name;
-
     GetFirmwareVersion();
     GetConfigTable();
-}
-
-AuraUSBController::~AuraUSBController()
-{
-    hid_close(dev);
 }
 
 unsigned int AuraUSBController::GetChannelCount()
@@ -47,7 +43,7 @@ std::string AuraUSBController::GetDeviceName()
 std::string AuraUSBController::GetSerialString()
 {
     wchar_t serial_string[128];
-    int ret = hid_get_serial_number_string(dev, serial_string, 128);
+    int ret = hid_get_serial_number_string(dev.get(), serial_string, 128);
 
     if(ret != 0)
     {
@@ -67,101 +63,123 @@ const std::vector<AuraDeviceInfo>& AuraUSBController::GetAuraDevices() const
     return(device_info);
 }
 
-void AuraUSBController::ClearReadBuffer()
+bool AuraUSBController::ClearReadBuffer()
 {
-    unsigned char usb_buf[65];
+    unsigned char report[65];
 
-    /*-----------------------------------------------------*\
-    | Drain stale input reports so the next read returns    |
-    | the reply to the request we are about to send         |
-    \*-----------------------------------------------------*/
-    for(int i = 0; i < 64; i++)
+    for(int report_idx = 0; report_idx < 64; report_idx++)
     {
-        if(hid_read_timeout(dev, usb_buf, sizeof(usb_buf), 10) <= 0)
+        int result = hid_read_timeout(dev.get(), report, sizeof(report), 10);
+
+        if(result < 0)
+        {
+            LOG_WARNING("[AsusAuraUSB] HID read failed while draining stale reports");
+            return(false);
+        }
+
+        if(result == 0)
         {
             break;
         }
     }
+
+    return(true);
+}
+
+bool AuraUSBController::WriteReport(const unsigned char* report, size_t size)
+{
+    int result = hid_write(dev.get(), report, size);
+
+    if(result == (int)size)
+    {
+        return(true);
+    }
+
+    if(report[1] == AURA_CONTROL_MODE_DIRECT)
+    {
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+
+        if(now < next_direct_error_log)
+        {
+            return(false);
+        }
+
+        next_direct_error_log = now + std::chrono::seconds(5);
+    }
+
+    LOG_WARNING("[AsusAuraUSB] %s: HID write for command %02X returned %d (expected %zu)",
+                name.c_str(), report[1], result, size);
+    return(false);
+}
+
+int AuraUSBController::ReadReport(unsigned char* report, size_t size, int timeout, unsigned char command)
+{
+    int result = hid_read_timeout(dev.get(), report, size, timeout);
+
+    if(result < 0)
+    {
+        LOG_WARNING("[AsusAuraUSB] %s: HID read failed for command %02X (status %d)",
+                    name.c_str(), command, result);
+    }
+
+    return(result);
 }
 
 void AuraUSBController::GetConfigTable()
 {
-    unsigned char usb_buf[65];
+    unsigned char report[65] = {0xEC, AURA_REQUEST_CONFIG_TABLE};
 
-    /*-----------------------------------------------------*\
-    | Zero out buffer                                       |
-    \*-----------------------------------------------------*/
-    memset(usb_buf, 0x00, sizeof(usb_buf));
-
-    /*-----------------------------------------------------*\
-    | Set up config table request packet                    |
-    \*-----------------------------------------------------*/
-    usb_buf[0x00]   = 0xEC;
-    usb_buf[0x01]   = AURA_REQUEST_CONFIG_TABLE;
-
-    /*-----------------------------------------------------*\
-    | Send packet                                           |
-    \*-----------------------------------------------------*/
-    ClearReadBuffer();
-    hid_write(dev, usb_buf, 65);
-    hid_read_timeout(dev, usb_buf, 65, AURA_READ_TIMEOUT_MS);
-
-    /*-----------------------------------------------------*\
-    | Copy the firmware string if the reply ID is correct   |
-    \*-----------------------------------------------------*/
-    if(usb_buf[1] == 0x30)
+    if(!ClearReadBuffer() || !WriteReport(report, sizeof(report)))
     {
-        memcpy(config_table, &usb_buf[4], 60);
-
-        LOG_DEBUG("[%s] ASUS Aura USB config table:", version);
-
-        for(int i = 0; i < 60; i+=6)
-        {
-            LOG_DEBUG("[%s] %02X %02X %02X %02X %02X %02X", version,
-                                                            config_table[i + 0],
-                                                            config_table[i + 1],
-                                                            config_table[i + 2],
-                                                            config_table[i + 3],
-                                                            config_table[i + 4],
-                                                            config_table[i + 5]);
-        }
+        throw std::runtime_error("could not send the configuration table request");
     }
-    else
+
+    int result = ReadReport(report, sizeof(report), AURA_READ_TIMEOUT_MS, AURA_REQUEST_CONFIG_TABLE);
+
+    if(result <= 0)
     {
-        LOG_INFO("[%s] Could not read config table, can not add device", version);
-        delete this;
+        throw std::runtime_error(result == 0 ? "configuration table read timed out" : "configuration table read failed");
+    }
+
+    if(result < (int)(4 + sizeof(config_table)))
+    {
+        throw std::runtime_error("short configuration table reply (" + std::to_string(result) + " bytes)");
+    }
+
+    if(report[1] != 0x30)
+    {
+        throw std::runtime_error("unexpected configuration table reply ID " + std::to_string(report[1]));
+    }
+
+    memcpy(config_table, &report[4], sizeof(config_table));
+
+    for(unsigned int idx = 0; idx < sizeof(config_table); idx += 6)
+    {
+        LOG_DEBUG("[AsusAuraUSB] Config table [%u]: %02X %02X %02X %02X %02X %02X", idx,
+                  config_table[idx], config_table[idx + 1], config_table[idx + 2],
+                  config_table[idx + 3], config_table[idx + 4], config_table[idx + 5]);
     }
 }
 
 void AuraUSBController::GetFirmwareVersion()
 {
-    unsigned char usb_buf[65];
+    unsigned char report[65] = {0xEC, AURA_REQUEST_FIRMWARE_VERSION};
 
-    /*-----------------------------------------------------*\
-    | Zero out buffer                                       |
-    \*-----------------------------------------------------*/
-    memset(usb_buf, 0x00, sizeof(usb_buf));
-
-    /*-----------------------------------------------------*\
-    | Set up firmware version request packet                |
-    \*-----------------------------------------------------*/
-    usb_buf[0x00]   = 0xEC;
-    usb_buf[0x01]   = AURA_REQUEST_FIRMWARE_VERSION;
-
-    /*-----------------------------------------------------*\
-    | Send packet                                           |
-    \*-----------------------------------------------------*/
-    ClearReadBuffer();
-    hid_write(dev, usb_buf, 65);
-    hid_read_timeout(dev, usb_buf, 65, AURA_READ_TIMEOUT_MS);
-
-    /*-----------------------------------------------------*\
-    | Copy the firmware string if the reply ID is correct   |
-    \*-----------------------------------------------------*/
-    if(usb_buf[1] == 0x02)
+    if(!ClearReadBuffer() || !WriteReport(report, sizeof(report)))
     {
-        memcpy(version, &usb_buf[2], 16);
+        return;
     }
+
+    int result = ReadReport(report, sizeof(report), AURA_READ_TIMEOUT_MS, AURA_REQUEST_FIRMWARE_VERSION);
+
+    if(result < (int)(1 + sizeof(version)) || report[1] != 0x02)
+    {
+        LOG_DEBUG("[AsusAuraUSB] Firmware reply unavailable or invalid (read status %d)", result);
+        return;
+    }
+
+    memcpy(version, &report[2], sizeof(version) - 1);
+    LOG_INFO("[AsusAuraUSB] Firmware: %s", version);
 }
 
 void AuraUSBController::SendDirect
@@ -218,7 +236,10 @@ void AuraUSBController::SendDirect
         /*-----------------------------------------------------*\
         | Send packet                                           |
         \*-----------------------------------------------------*/
-        hid_write(dev, usb_buf, 65);
+        if(!WriteReport(usb_buf, sizeof(usb_buf)))
+        {
+            return;
+        }
 
         leds_offset += leds_in_packet;
 

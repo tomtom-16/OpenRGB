@@ -23,11 +23,10 @@
         Intel mainboards from the x470 and z390 chipset generations.
 \*-------------------------------------------------------------------*/
 
-RGBController_AuraUSB::RGBController_AuraUSB(AuraUSBController* controller_ptr) :
+RGBController_AuraUSB::RGBController_AuraUSB(std::unique_ptr<AuraUSBController> controller_ptr) :
+    controller(std::move(controller_ptr)),
     initializedMode(false)
 {
-    controller                  = controller_ptr;
-
     name                        = controller->GetDeviceName();
     vendor                      = "ASUS";
     type                        = DEVICE_TYPE_MOTHERBOARD;
@@ -189,9 +188,16 @@ RGBController_AuraUSB::RGBController_AuraUSB(AuraUSBController* controller_ptr) 
 
 RGBController_AuraUSB::~RGBController_AuraUSB()
 {
-    Shutdown();
+    StopAuraController();
+}
 
-    delete controller;
+void RGBController_AuraUSB::StopAuraController()
+{
+    if(!shutdown)
+    {
+        Shutdown();
+        shutdown = true;
+    }
 }
 
 void RGBController_AuraUSB::SetupZones()
@@ -270,6 +276,12 @@ void RGBController_AuraUSB::SetupZones()
             addressableCounter++;
         }
 
+        LOG_DEBUG("[AsusAuraUSB] %s zone %zu (%s): Direct=%u effect=%u LEDs=%u min=%u max=%u flags=0x%X",
+                  name.c_str(), channel_idx, zones[channel_idx].name.c_str(),
+                  device_info.direct_channel, device_info.effect_channel,
+                  zones[channel_idx].leds_count, zones[channel_idx].leds_min,
+                  zones[channel_idx].leds_max, zones[channel_idx].flags);
+
         unsigned int num_mainboard_leds = device_info.num_leds - device_info.num_headers;
 
         for(unsigned int led_ch_idx = 0; led_ch_idx < zones[channel_idx].leds_count; led_ch_idx++)
@@ -344,6 +356,12 @@ void RGBController_AuraUSB::DeviceUpdateSingleLED(int led)
 
 void RGBController_AuraUSB::DeviceUpdateMode()
 {
+    if(!initializedMode || last_mode != active_mode)
+    {
+        LOG_DEBUG("[AsusAuraUSB] %s mode: %d (%s)", name.c_str(), active_mode, modes[active_mode].name.c_str());
+        last_mode = active_mode;
+    }
+
     initializedMode   = true;
     unsigned char red = 0;
     unsigned char grn = 0;

@@ -23,8 +23,8 @@
         AMD and Intel mainboards from the x570 chipset onwards.
 \*-------------------------------------------------------------------*/
 
-RGBController_AuraMainboard::RGBController_AuraMainboard(AuraMainboardController* controller_ptr) :
-    RGBController_AuraUSB(controller_ptr)
+RGBController_AuraMainboard::RGBController_AuraMainboard(std::unique_ptr<AuraMainboardController> controller_ptr) :
+    RGBController_AuraUSB(std::move(controller_ptr))
 {
     description = "ASUS Aura USB Mainboard Device";
 
@@ -40,6 +40,11 @@ RGBController_AuraMainboard::RGBController_AuraMainboard(AuraMainboardController
             modes[mode_idx] = Mode;
         }
     }
+}
+
+RGBController_AuraMainboard::~RGBController_AuraMainboard()
+{
+    StopAuraController();
 }
 
 void RGBController_AuraMainboard::DeviceUpdateShutdownEffect()
@@ -64,7 +69,7 @@ void RGBController_AuraMainboard::DeviceUpdateShutdownEffect()
         \*---------------------------------------------------*/
         if(device_info.device_type == AuraDeviceType::FIXED && zones[zone_idx].leds_count > 0)
         {
-            ((AuraMainboardController*) controller)->SetMode(zone_idx, modes[active_mode].value, red, grn, blu, true);
+            static_cast<AuraMainboardController*>(controller.get())->SetMode(zone_idx, modes[active_mode].value, red, grn, blu, true);
         }
     }
 }
@@ -73,5 +78,5 @@ void RGBController_AuraMainboard::DeviceSaveMode()
 {
     DeviceUpdateMode();
     DeviceUpdateShutdownEffect();
-    ((AuraMainboardController*) controller)->SendCommit();
+    static_cast<AuraMainboardController*>(controller.get())->SendCommit();
 }

@@ -11,16 +11,25 @@
 
 #include <chrono>
 #include <cstring>
+#include <stdexcept>
+#include <utility>
 #include <thread>
 #include "AsusAuraMainboardController.h"
 #include "LogManager.h"
 
-AuraMainboardController::AuraMainboardController(hid_device* dev_handle, const char* path, std::string dev_name) : AuraUSBController(dev_handle, path, dev_name), mode(AURA_MODE_DIRECT)
+AuraMainboardController::AuraMainboardController(HIDHandle dev_handle, const char* path, const std::string& dev_name) : AuraUSBController(std::move(dev_handle), path, dev_name), mode(AURA_MODE_DIRECT)
 {
     unsigned char num_total_mainboard_leds  = config_table[0x1B];
     unsigned char num_rgb_headers           = config_table[0x1D];
     unsigned char num_addressable_headers   = config_table[0x02];
     unsigned char effect_channel            = 0;
+
+    if((num_total_mainboard_leds == 0 && num_addressable_headers == 0)
+    || num_addressable_headers > AURA_DIRECT_CMD_8BIT_OVERFLOW
+    || (num_total_mainboard_leds != 0 && num_addressable_headers > 4))
+    {
+        throw std::runtime_error("invalid mainboard channel count");
+    }
 
     if(num_total_mainboard_leds < num_rgb_headers)
     {
@@ -116,20 +125,24 @@ AuraMainboardController::AuraMainboardController(hid_device* dev_handle, const c
 
     if(!use_channel_info)
     {
+        LOG_DEBUG("[AsusAuraUSB] Using fallback effect channel mapping");
         for(const AuraDeviceInfo& info : device_info)
         {
             effect_channels.push_back(info.effect_channel);
         }
     }
 
-    SetGen1();
+    if(!SetGen1())
+    {
+        throw std::runtime_error("could not initialize Gen1 Direct mode");
+    }
 }
 
 AuraMainboardController::~AuraMainboardController()
 {
 }
 
-void AuraMainboardController::SetGen1()
+bool AuraMainboardController::SetGen1()
 {
     unsigned char usb_buf[65];
 
@@ -151,13 +164,20 @@ void AuraMainboardController::SetGen1()
     | Send packet                                           |
     \*-----------------------------------------------------*/
     LOG_INFO("[%s] Switching ASUS Aura USB controller to Gen1 protocol", version);
-    hid_write(dev, usb_buf, 65);
+    if(!WriteReport(usb_buf, sizeof(usb_buf)))
+    {
+        return(false);
+    }
 
     /*-----------------------------------------------------*\
     | Swallow any reply and give the firmware time to       |
     | switch before sending further commands                |
     \*-----------------------------------------------------*/
-    hid_read_timeout(dev, usb_buf, 65, 100);
+    if(ReadReport(usb_buf, sizeof(usb_buf), 100, 0x52) < 0)
+    {
+        return(false);
+    }
+
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
 
     /*-----------------------------------------------------*\
@@ -165,8 +185,13 @@ void AuraMainboardController::SetGen1()
     \*-----------------------------------------------------*/
     for(unsigned char channel : effect_channels)
     {
-        SendEffect(channel, AURA_MODE_DIRECT, false);
+        if(!SendEffect(channel, AURA_MODE_DIRECT, false))
+        {
+            return(false);
+        }
     }
+
+    return(true);
 }
 
 bool AuraMainboardController::ReadChannelInfo(std::vector<std::pair<unsigned char, unsigned char>>& channels)
@@ -177,7 +202,10 @@ bool AuraMainboardController::ReadChannelInfo(std::vector<std::pair<unsigned cha
 
     for(unsigned char channel = 0; channel < AURA_MAINBOARD_MAX_EFFECT_CHANNELS; channel++)
     {
-        ClearReadBuffer();
+        if(!ClearReadBuffer())
+        {
+            break;
+        }
 
         /*-------------------------------------------------*\
         | Select the channel, then request its description |
@@ -186,21 +214,33 @@ bool AuraMainboardController::ReadChannelInfo(std::vector<std::pair<unsigned cha
         usb_buf[0x00]   = 0xEC;
         usb_buf[0x01]   = AURA_MAINBOARD_SELECT_CHANNEL_INFO;
         usb_buf[0x02]   = channel;
-        hid_write(dev, usb_buf, 65);
+        if(!WriteReport(usb_buf, sizeof(usb_buf)))
+        {
+            break;
+        }
 
         memset(usb_buf, 0x00, sizeof(usb_buf));
         usb_buf[0x00]   = 0xEC;
         usb_buf[0x01]   = AURA_MAINBOARD_REQUEST_CHANNEL_INFO;
-        hid_write(dev, usb_buf, 65);
+        if(!WriteReport(usb_buf, sizeof(usb_buf)))
+        {
+            break;
+        }
 
         memset(usb_buf, 0x00, sizeof(usb_buf));
-        int ret = hid_read_timeout(dev, usb_buf, 65, AURA_READ_TIMEOUT_MS);
+        int ret = ReadReport(usb_buf, sizeof(usb_buf), AURA_READ_TIMEOUT_MS, AURA_MAINBOARD_REQUEST_CHANNEL_INFO);
+
+        if(ret < 6 || usb_buf[1] != AURA_MAINBOARD_SELECT_CHANNEL_INFO || usb_buf[2] != channel)
+        {
+            LOG_DEBUG("[AsusAuraUSB] Channel %u has no valid description (HID read status %d)", channel, ret);
+            break;
+        }
 
         /*-------------------------------------------------*\
         | Reply: EC 31 <channel> <type> 00 <max leds> ...   |
         | A type of 0 marks the end of the list             |
         \*-------------------------------------------------*/
-        if(ret <= 0 || usb_buf[1] != AURA_MAINBOARD_SELECT_CHANNEL_INFO || usb_buf[2] != channel || usb_buf[3] == 0x00)
+        if(usb_buf[3] == 0x00)
         {
             break;
         }
@@ -256,11 +296,18 @@ void AuraMainboardController::SetMode
     }
 
     unsigned char   led_data[60];
-    unsigned char   start_led = 0;
+    unsigned int    start_led = 0;
 
     for(std::size_t i = 0; i < channel; ++i)
     {
         start_led += device_info[i].num_leds;
+    }
+
+    if(start_led + device_info[channel].num_leds > sizeof(led_data) / 3)
+    {
+        LOG_WARNING("[AsusAuraUSB] Effect color for zone %u exceeds report capacity (start=%u, count=%u)",
+                    channel, start_led, device_info[channel].num_leds);
+        return;
     }
 
     for(std::size_t led_idx = 0; led_idx < device_info[channel].num_leds; led_idx++)
@@ -282,10 +329,10 @@ void AuraMainboardController::SetMode
 
 unsigned short AuraMainboardController::GetMask(int start, int size)
 {
-    return(((1 << size) - 1) << start);
+    return((unsigned short)(((1U << size) - 1) << start));
 }
 
-void AuraMainboardController::SendEffect
+bool AuraMainboardController::SendEffect
     (
     unsigned char   channel,
     unsigned char   mode,
@@ -312,7 +359,7 @@ void AuraMainboardController::SendEffect
     /*-----------------------------------------------------*\
     | Send packet                                           |
     \*-----------------------------------------------------*/
-    hid_write(dev, usb_buf, 65);
+    return(WriteReport(usb_buf, sizeof(usb_buf)));
 }
 
 void AuraMainboardController::SendColor
@@ -349,7 +396,7 @@ void AuraMainboardController::SendColor
     /*-----------------------------------------------------*\
     | Send packet                                           |
     \*-----------------------------------------------------*/
-    hid_write(dev, usb_buf, 65);
+    WriteReport(usb_buf, sizeof(usb_buf));
 }
 
 void AuraMainboardController::SendCommit()
@@ -371,5 +418,5 @@ void AuraMainboardController::SendCommit()
     /*-----------------------------------------------------*\
     | Send packet                                           |
     \*-----------------------------------------------------*/
-    hid_write(dev, usb_buf, 65);
+    WriteReport(usb_buf, sizeof(usb_buf));
 }

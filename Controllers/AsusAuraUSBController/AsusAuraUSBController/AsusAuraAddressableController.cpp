@@ -10,13 +10,20 @@
 \*---------------------------------------------------------*/
 
 #include <cstring>
+#include <stdexcept>
+#include <utility>
 #include "AsusAuraAddressableController.h"
 
-AuraAddressableController::AuraAddressableController(hid_device* dev_handle, const char* path, std::string dev_name) : AuraUSBController(dev_handle, path, dev_name)
+AuraAddressableController::AuraAddressableController(HIDHandle dev_handle, const char* path, const std::string& dev_name) : AuraUSBController(std::move(dev_handle), path, dev_name)
 {
     /*-----------------------------------------------------*\
     | Add addressable devices                               |
     \*-----------------------------------------------------*/
+    if(config_table[0x02] == 0 || config_table[0x02] > AURA_DIRECT_CMD_8BIT_OVERFLOW)
+    {
+        throw std::runtime_error("invalid addressable channel count");
+    }
+
     for(int i = 0; i < config_table[0x02]; ++i)
     {
         device_info.push_back({0x01, (unsigned char)i, 0x01, 0, AuraDeviceType::ADDRESSABLE});
@@ -92,5 +99,5 @@ void AuraAddressableController::SendEffect
     /*-----------------------------------------------------*\
     | Send packet                                           |
     \*-----------------------------------------------------*/
-    hid_write(dev, usb_buf, 65);
+    WriteReport(usb_buf, sizeof(usb_buf));
 }

@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <chrono>
+#include <memory>
 #include <string>
 #include <vector>
 #include <hidapi.h>
@@ -75,8 +77,10 @@ struct AuraDeviceInfo
 class AuraUSBController
 {
 public:
-    AuraUSBController(hid_device* dev_handle, const char* path, std::string dev_name);
-    virtual ~AuraUSBController();
+    using HIDHandle = std::unique_ptr<hid_device, decltype(&hid_close)>;
+
+    AuraUSBController(HIDHandle dev_handle, const char* path, const std::string& dev_name);
+    virtual ~AuraUSBController() = default;
 
     unsigned int GetChannelCount();
 
@@ -104,14 +108,16 @@ public:
         ) = 0;
 
 protected:
-    hid_device*                 dev;
+    HIDHandle                   dev;
     unsigned char               config_table[60];
     std::vector<AuraDeviceInfo> device_info;
     std::string                 location;
     std::string                 name;
-    char                        version[16];
+    char                        version[17] = {};
 
-    void ClearReadBuffer();
+    bool ClearReadBuffer();
+    bool WriteReport(const unsigned char* report, size_t size);
+    int ReadReport(unsigned char* report, size_t size, int timeout, unsigned char command);
 
     void SendDirect
         (
@@ -121,6 +127,8 @@ protected:
         );
 
 private:
+    std::chrono::steady_clock::time_point next_direct_error_log = {};
+
     void GetConfigTable();
     void GetFirmwareVersion();
 };
