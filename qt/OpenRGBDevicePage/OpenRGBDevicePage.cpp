@@ -2157,7 +2157,6 @@ void OpenRGBDevicePage::UpdateInterface(unsigned int update_reason)
         UpdateLEDList();
         UpdateLEDUi();
         ui->DeviceViewBox->SetChanged();
-        ui->DeviceViewBox->repaint();
         break;
     }
 }

@@ -13,10 +13,9 @@
 #include <QResizeEvent>
 #include <QStyleOption>
 #include <QtCore/qmath.h>
-#include <QDebug>
 #include <QMouseEvent>
 #include "DeviceView.h"
-#include "ResourceManager.h"
+#include "LogManager.h"
 #include "RGBControllerKeyNames.h"
 #include "RGBController.h"
 
@@ -228,9 +227,13 @@ DeviceView::DeviceView(QWidget *parent) :
     changed             = false;
     controller          = NULL;
     disable_expansion   = false;
+    hide_empty_zones    = false;
     mouse_down          = false;
+    mouse_moved         = false;
     numerical_labels    = false;
     per_led             = true;
+    matrix_h            = 0.0f;
+    offset_x            = 0;
     size                = width();
 
     /*-----------------------------------------------------*\
@@ -273,7 +276,8 @@ bool DeviceView::SelectLED(unsigned int led_idx)
     /*-----------------------------------------------------*\
     | Check validity                                        |
     \*-----------------------------------------------------*/
-    if(led_idx >= controller->GetLEDCount())
+    const unsigned int led_count = controller->GetLEDCount();
+    if(led_idx >= led_count)
     {
         return(false);
     }
@@ -285,7 +289,7 @@ bool DeviceView::SelectLED(unsigned int led_idx)
     selected_leds[0] = led_idx;
 
     selection_flags.clear();
-    selection_flags.resize(controller->GetLEDCount());
+    selection_flags.resize(led_count);
     selection_flags[led_idx] = 1;
 
     /*-----------------------------------------------------*\
@@ -314,9 +318,10 @@ bool DeviceView::SelectLEDs(std::vector<unsigned int> leds)
     /*-----------------------------------------------------*\
     | Check validity                                        |
     \*-----------------------------------------------------*/
+    const unsigned int led_count = controller->GetLEDCount();
     for(std::size_t led_idx = 0; led_idx < leds.size(); led_idx++)
     {
-        if(leds[led_idx] >= controller->GetLEDCount())
+        if(leds[led_idx] >= led_count)
         {
             return(false);
         }
@@ -326,7 +331,7 @@ bool DeviceView::SelectLEDs(std::vector<unsigned int> leds)
     | Set selection                                         |
     \*-----------------------------------------------------*/
     selection_flags.clear();
-    selection_flags.resize(controller->GetLEDCount());
+    selection_flags.resize(led_count);
 
     for(std::size_t led_idx = 0; led_idx < leds.size(); led_idx++)
     {
@@ -390,7 +395,6 @@ bool DeviceView::SelectSegment(unsigned int zone_idx, unsigned int segment_idx, 
     {
         selected_leds.clear();
         selection_flags.clear();
-        selection_flags.resize(controller->GetLEDCount());
     }
 
     /*-----------------------------------------------------*\
@@ -399,12 +403,15 @@ bool DeviceView::SelectSegment(unsigned int zone_idx, unsigned int segment_idx, 
     unsigned int zone_start     = controller->GetZoneStartIndex(zone_idx);
     unsigned int segment_start  = controller->GetZoneSegmentStartIndex(zone_idx, segment_idx);
 
-    for(unsigned int led_idx = 0; led_idx < controller->GetZoneSegmentLEDsCount(zone_idx, segment_idx); led_idx++)
+    selection_flags.resize(controller->GetLEDCount());
+    const std::size_t start = (std::size_t)zone_start + segment_start;
+    const std::size_t count = controller->GetZoneSegmentLEDsCount(zone_idx, segment_idx);
+    for(std::size_t index = start; index - start < count && index < selection_flags.size(); index++)
     {
-        if(!selection_flags[zone_start + segment_start + led_idx])
+        if(!selection_flags[index])
         {
-            selected_leds.push_back(zone_start + segment_start + led_idx);
-            selection_flags[zone_start + segment_start + led_idx] = 1;
+            selected_leds.push_back(index);
+            selection_flags[index] = 1;
         }
     }
 
@@ -454,7 +461,6 @@ bool DeviceView::SelectZone(unsigned int zone_idx, bool add)
     {
         selected_leds.clear();
         selection_flags.clear();
-        selection_flags.resize(controller->GetLEDCount());
     }
 
     /*-----------------------------------------------------*\
@@ -462,12 +468,15 @@ bool DeviceView::SelectZone(unsigned int zone_idx, bool add)
     \*-----------------------------------------------------*/
     unsigned int zone_start     = controller->GetZoneStartIndex(zone_idx);
 
-    for(unsigned int led_idx = 0; led_idx < controller->GetLEDsInZone(zone_idx); led_idx++)
+    selection_flags.resize(controller->GetLEDCount());
+    const std::size_t start = (std::size_t)zone_start;
+    const std::size_t count = controller->GetLEDsInZone(zone_idx);
+    for(std::size_t index = start; index - start < count && index < selection_flags.size(); index++)
     {
-        if(!selection_flags[zone_start + led_idx])
+        if(!selection_flags[index])
         {
-            selected_leds.push_back(zone_start + led_idx);
-            selection_flags[zone_start + led_idx] = 1;
+            selected_leds.push_back(index);
+            selection_flags[index] = 1;
         }
     }
 
@@ -514,48 +523,42 @@ void DeviceView::ClearSelection()
 
 void DeviceView::SetChanged()
 {
-    /*-----------------------------------------------------*\
-    | Set the changed flag                                  |
-    \*-----------------------------------------------------*/
     changed = true;
+    mouse_down = false;
+    update();
 }
 
 void DeviceView::SetController(RGBController * controller_ptr)
 {
-    /*-----------------------------------------------------*\
-    | Store the controller pointer                          |
-    \*-----------------------------------------------------*/
     controller = controller_ptr;
+    SetChanged();
 }
 
 void DeviceView::SetDisableKeyExpansion(bool disable_key_expansion)
 {
-    /*-----------------------------------------------------*\
-    | Store the disable key expansion flag                  |
-    \*-----------------------------------------------------*/
-    disable_expansion = disable_key_expansion;
-
-    InitDeviceView();
+    if(disable_expansion != disable_key_expansion)
+    {
+        disable_expansion = disable_key_expansion;
+        SetChanged();
+    }
 }
 
 void DeviceView::SetHideEmptyZones(bool hide)
 {
-    /*-----------------------------------------------------*\
-    | Store the hide empty zones flag                       |
-    \*-----------------------------------------------------*/
-    hide_empty_zones = hide;
-
-    InitDeviceView();
+    if(hide_empty_zones != hide)
+    {
+        hide_empty_zones = hide;
+        update();
+    }
 }
 
 void DeviceView::SetNumericalLabels(bool enable)
 {
-    /*-----------------------------------------------------*\
-    | Store the numerical labels flag                       |
-    \*-----------------------------------------------------*/
-    numerical_labels = enable;
-
-    InitDeviceView();
+    if(numerical_labels != enable)
+    {
+        numerical_labels = enable;
+        SetChanged();
+    }
 }
 
 void DeviceView::SetPerLED(bool per_led_mode)
@@ -630,6 +633,11 @@ void DeviceView::mousePressEvent(QMouseEvent *event)
     \*-----------------------------------------------------*/
     if(per_led)
     {
+        if(changed || controller->GetLEDCount() != led_pos.size() || controller->GetZoneCount() != zone_pos.size())
+        {
+            InitDeviceView();
+        }
+
         /*-------------------------------------------------*\
         | Set flags                                         |
         \*-------------------------------------------------*/
@@ -759,7 +767,7 @@ void DeviceView::mouseReleaseEvent(QMouseEvent* event)
     /*-----------------------------------------------------*\
     | Only handle events when in per-LED mode               |
     \*-----------------------------------------------------*/
-    if(per_led)
+    if(per_led && mouse_down)
     {
         /*-------------------------------------------------*\
         | Clear the mouse down flag and normalize the       |
@@ -797,7 +805,7 @@ void DeviceView::mouseReleaseEvent(QMouseEvent* event)
             \*---------------------------------------------*/
             unsigned int segment_count  = 0;
 
-            for(unsigned int zone_idx = 0; zone_idx < controller->GetZoneCount(); zone_idx++)
+            for(unsigned int zone_idx = 0; zone_idx < zone_pos.size(); zone_idx++)
             {
                 int posx                = zone_pos[zone_idx].matrix_x * size + offset_x + 12;
                 int posy                = zone_pos[zone_idx].matrix_y * size;
@@ -818,7 +826,7 @@ void DeviceView::mouseReleaseEvent(QMouseEvent* event)
                 | the click position is within the rect for |
                 | the segment name label                    |
                 \*-----------------------------------------*/
-                for(unsigned int segment_idx = 0; segment_idx < controller->GetZoneSegmentCount(zone_idx); segment_idx++)
+                for(unsigned int segment_idx = 0; segment_idx < zone_segment_counts[zone_idx]; segment_idx++)
                 {
                     posx                = segment_pos[segment_count].matrix_x * size + offset_x + 12;
                     posy                = segment_pos[segment_count].matrix_y * size;
@@ -908,31 +916,12 @@ void DeviceView::paintEvent(QPaintEvent* /* event */)
     if(changed || (controller->GetZoneCount() != zone_pos.size()) || (controller->GetLEDCount() != led_pos.size()))
     {
         InitDeviceView();
-        changed = false;
-    }
-
-    /*-----------------------------------------------------*\
-    | If segments have resized, reinitialize local data     |
-    \*-----------------------------------------------------*/
-    unsigned int segments = 0;
-
-    for(unsigned int zone_idx = 0; zone_idx < controller->GetZoneCount(); zone_idx++)
-    {
-        for(unsigned int segment_idx = 0; segment_idx < controller->GetZoneSegmentCount(zone_idx); segment_idx++)
-        {
-            segments++;
-        }
-    }
-
-    if(segments != segment_pos.size())
-    {
-        InitDeviceView();
     }
 
     /*-----------------------------------------------------*\
     | Paint LED rectangles                                  |
     \*-----------------------------------------------------*/
-    for(unsigned int led_idx = 0; led_idx < controller->GetLEDCount(); led_idx++)
+    for(unsigned int led_idx = 0; led_idx < led_pos.size(); led_idx++)
     {
         /*-------------------------------------------------*\
         | Determine position and size                       |
@@ -946,13 +935,16 @@ void DeviceView::paintEvent(QPaintEvent* /* event */)
         | Create rect                                       |
         \*-------------------------------------------------*/
         QRect rect              = {posx, posy, posw, posh};
+        if(rect.isEmpty())
+        {
+            continue;
+        }
 
         /*-------------------------------------------------*\
         | Set Fill color                                    |
         \*-------------------------------------------------*/
-        QColor currentColor     = QColor::fromRgb(RGBGetRValue(controller->GetColor(led_idx)),
-                                                  RGBGetGValue(controller->GetColor(led_idx)),
-                                                  RGBGetBValue(controller->GetColor(led_idx)));
+        RGBColor color          = controller->GetColor(led_idx);
+        QColor currentColor     = QColor::fromRgb(RGBGetRValue(color), RGBGetGValue(color), RGBGetBValue(color));
         painter.setBrush(currentColor);
 
         /*-------------------------------------------------*\
@@ -1011,7 +1003,7 @@ void DeviceView::paintEvent(QPaintEvent* /* event */)
     \*-----------------------------------------------------*/
     unsigned int segment_count  = 0;
 
-    for(unsigned int zone_idx = 0; zone_idx < controller->GetZoneCount(); zone_idx++)
+    for(unsigned int zone_idx = 0; zone_idx < zone_pos.size(); zone_idx++)
     {
         /*-------------------------------------------------*\
         | Determine position and size for zone name         |
@@ -1053,7 +1045,7 @@ void DeviceView::paintEvent(QPaintEvent* /* event */)
             painter.drawText(posx, posy + posh, QString(controller->GetZoneDisplayName((unsigned int)zone_idx).c_str()));
         }
 
-        for(unsigned int segment_idx = 0; segment_idx < controller->GetZoneSegmentCount(zone_idx); segment_idx++)
+        for(unsigned int segment_idx = 0; segment_idx < zone_segment_counts[zone_idx]; segment_idx++)
         {
             /*---------------------------------------------*\
             | Determine position and size for segment name  |
@@ -1147,25 +1139,42 @@ void DeviceView::InitDeviceView()
         return;
     }
 
-    /*-----------------------------------------------------*\
-    | Set the size of the selection flags vector            |
-    \*-----------------------------------------------------*/
-    selection_flags.resize((int)controller->GetLEDCount());
+    changed = false;
+    mouse_down = false;
 
-    /*-----------------------------------------------------*\
-    | Set the size of the zone and LED position vectors     |
-    \*-----------------------------------------------------*/
-    zone_pos.resize(controller->GetZoneCount());
-    led_pos.resize(controller->GetLEDCount());
-    led_labels.resize(controller->GetLEDCount());
-
-    /*-----------------------------------------------------*\
-    | Set the size of the empty zones vector                |
-    \*-----------------------------------------------------*/
-    empty_zones.resize(controller->GetZoneCount());
-    for(unsigned int zone_idx = 0; zone_idx < controller->GetZoneCount(); zone_idx++)
+    const unsigned int led_count = controller->GetLEDCount();
+    const unsigned int zone_count = controller->GetZoneCount();
+    std::vector<zone> zones;
+    zones.reserve(zone_count);
+    for(unsigned int zone_idx = 0; zone_idx < zone_count; zone_idx++)
     {
-        empty_zones[zone_idx] = (controller->GetLEDsInZone(zone_idx) == 0);
+        zones.push_back(controller->GetZone(zone_idx));
+    }
+
+    selection_flags.resize(led_count);
+    selected_leds.erase(std::remove_if(selected_leds.begin(), selected_leds.end(),
+                                      [led_count](unsigned int index) { return index >= led_count; }),
+                        selected_leds.end());
+    zone_pos.assign(zone_count, {});
+    led_pos.assign(led_count, {});
+    led_labels.resize(led_count);
+    empty_zones.resize(zone_count);
+    zone_segment_counts.resize(zone_count);
+
+    std::vector<unsigned int> zone_led_counts(zone_count);
+    for(unsigned int zone_idx = 0; zone_idx < zone_count; zone_idx++)
+    {
+        const zone& source = zones[zone_idx];
+        unsigned int count = source.leds_count;
+        if(source.flags & ZONE_FLAG_MANUALLY_CONFIGURABLE_SIZE_EFFECTS_ONLY)
+        {
+            count = std::min(count, 1u);
+        }
+
+        unsigned int start = std::min(source.start_idx, led_count);
+        zone_led_counts[zone_idx] = std::min(count, led_count - start);
+        empty_zones[zone_idx] = zone_led_counts[zone_idx] == 0;
+        zone_segment_counts[zone_idx] = source.segments.size();
     }
 
     /*-----------------------------------------------------*\
@@ -1178,37 +1187,39 @@ void DeviceView::InitDeviceView()
     /*-----------------------------------------------------*\
     | Determine the total height (in LEDs) of all zones     |
     \*-----------------------------------------------------*/
-    for(unsigned int zone_idx = 0; zone_idx < controller->GetZoneCount(); zone_idx++)
+    for(unsigned int zone_idx = 0; zone_idx < zone_count; zone_idx++)
     {
+        const zone& source = zones[zone_idx];
+
         /*-------------------------------------------------*\
         | For matrix zones, use matrix height from the map  |
         \*-------------------------------------------------*/
-        if((controller->GetZoneType(zone_idx) == ZONE_TYPE_MATRIX)
-        || (controller->GetZoneType(zone_idx) == ZONE_TYPE_MATRIX_LOOP_X)
-        || (controller->GetZoneType(zone_idx) == ZONE_TYPE_MATRIX_LOOP_Y))
+        if((source.type == ZONE_TYPE_MATRIX)
+        || (source.type == ZONE_TYPE_MATRIX_LOOP_X)
+        || (source.type == ZONE_TYPE_MATRIX_LOOP_Y))
         {
-            total_height                   += controller->GetZoneMatrixMapHeight(zone_idx);
-            zone_pos[zone_idx].matrix_w     = controller->GetZoneMatrixMapWidth(zone_idx);
-            segment_count                  += controller->GetZoneSegmentCount(zone_idx);
+            total_height                   += source.matrix_map.height;
+            zone_pos[zone_idx].matrix_w     = source.matrix_map.width;
+            segment_count                  += zone_segment_counts[zone_idx];
         }
         /*-------------------------------------------------*\
         | For all other zones, compute the height including |
         | wrap-around                                       |
         \*-------------------------------------------------*/
-        else if(controller->GetZoneSegmentCount(zone_idx) > 0)
+        else if(zone_segment_counts[zone_idx] > 0)
         {
-            for(unsigned int segment_idx = 0; segment_idx < controller->GetZoneSegmentCount(zone_idx); segment_idx++)
+            for(unsigned int segment_idx = 0; segment_idx < zone_segment_counts[zone_idx]; segment_idx++)
             {
-                if((controller->GetZoneSegmentType(zone_idx, segment_idx) == ZONE_TYPE_MATRIX)
-                || (controller->GetZoneSegmentType(zone_idx, segment_idx) == ZONE_TYPE_MATRIX_LOOP_X)
-                || (controller->GetZoneSegmentType(zone_idx, segment_idx) == ZONE_TYPE_MATRIX_LOOP_Y))
+                if((source.segments[segment_idx].type == ZONE_TYPE_MATRIX)
+                || (source.segments[segment_idx].type == ZONE_TYPE_MATRIX_LOOP_X)
+                || (source.segments[segment_idx].type == ZONE_TYPE_MATRIX_LOOP_Y))
                 {
-                    total_height               += controller->GetZoneSegmentMatrixMapHeight(zone_idx, segment_idx);
-                    zone_pos[zone_idx].matrix_w = controller->GetZoneSegmentMatrixMapWidth(zone_idx, segment_idx);
+                    total_height               += source.segments[segment_idx].matrix_map.height;
+                    zone_pos[zone_idx].matrix_w = source.segments[segment_idx].matrix_map.width;
                 }
                 else
                 {
-                    unsigned int count          = controller->GetZoneSegmentLEDsCount(zone_idx, segment_idx);
+                    unsigned int count          = source.segments[segment_idx].leds_count;
                     zone_pos[zone_idx].matrix_w = std::min(count, (unsigned int)MAX_COLS);
                     total_height                += (count / MAX_COLS) + ((count % MAX_COLS) > 0);
                 }
@@ -1217,7 +1228,7 @@ void DeviceView::InitDeviceView()
         }
         else
         {
-            unsigned int count              = controller->GetLEDsInZone((unsigned int)zone_idx);
+            unsigned int count              = zone_led_counts[zone_idx];
             zone_pos[zone_idx].matrix_w     = std::min(count, (unsigned int)MAX_COLS);
             total_height                   += (count / MAX_COLS) + ((count % MAX_COLS) > 0);
         }
@@ -1236,7 +1247,7 @@ void DeviceView::InitDeviceView()
     /*-----------------------------------------------------*\
     | Add some space for zone names and padding             |
     \*-----------------------------------------------------*/
-    total_height                           += controller->GetZoneCount() * PAD_ZONE;
+    total_height                           += zone_count * PAD_ZONE;
     total_height                           += segment_count * PAD_SEGMENT;
 
     /*-----------------------------------------------------*\
@@ -1247,8 +1258,10 @@ void DeviceView::InitDeviceView()
     matrix_h                                = total_height;
     segment_count                           = 0;
 
-    for(unsigned int zone_idx = 0; zone_idx < controller->GetZoneCount(); zone_idx++)
+    for(unsigned int zone_idx = 0; zone_idx < zone_count; zone_idx++)
     {
+        const zone& source = zones[zone_idx];
+
         /*-------------------------------------------------*\
         | Calculate zone label position and size            |
         \*-------------------------------------------------*/
@@ -1260,19 +1273,19 @@ void DeviceView::InitDeviceView()
         /*-------------------------------------------------*\
         | Calculate LEDs position and size for zone         |
         \*-------------------------------------------------*/
-        if((controller->GetZoneType(zone_idx) == ZONE_TYPE_MATRIX)
-        || (controller->GetZoneType(zone_idx) == ZONE_TYPE_MATRIX_LOOP_X)
-        || (controller->GetZoneType(zone_idx) == ZONE_TYPE_MATRIX_LOOP_Y))
+        if((source.type == ZONE_TYPE_MATRIX)
+        || (source.type == ZONE_TYPE_MATRIX_LOOP_X)
+        || (source.type == ZONE_TYPE_MATRIX_LOOP_Y))
         {
-            for(unsigned int led_x = 0; led_x < controller->GetZoneMatrixMapWidth(zone_idx); led_x++)
+            const matrix_map_type& matrix = source.matrix_map;
+            for(unsigned int led_x = 0; led_x < matrix.width; led_x++)
             {
-                for(unsigned int led_y = 0; led_y < controller->GetZoneMatrixMapHeight(zone_idx); led_y++)
+                for(unsigned int led_y = 0; led_y < matrix.height; led_y++)
                 {
-                    unsigned int map_idx    = led_y * controller->GetZoneMatrixMapWidth(zone_idx) + led_x;
-                    unsigned int color_idx  = controller->GetZoneMatrixMapData(zone_idx)[map_idx] + controller->GetZoneStartIndex(zone_idx);
-
-                    if(controller->GetZoneMatrixMapData(zone_idx)[map_idx] != 0xFFFFFFFF && color_idx < led_pos.size())
+                    const std::size_t map_idx = (std::size_t)led_y * matrix.width + led_x;
+                    if(map_idx < matrix.map.size() && matrix.map[map_idx] < zone_led_counts[zone_idx])
                     {
+                        unsigned int color_idx = source.start_idx + matrix.map[map_idx];
                         led_pos[color_idx].matrix_x = (zone_pos[zone_idx].matrix_x + led_x + PAD_LED);
                         led_pos[color_idx].matrix_y = current_y + (led_y + PAD_LED);
 
@@ -1306,7 +1319,7 @@ void DeviceView::InitDeviceView()
                             | Fill Wide:                    |
                             |    Space                      |
                             \*-----------------------------*/
-                            if(led_x < controller->GetZoneMatrixMapWidth(zone_idx) - 1 && controller->GetZoneMatrixMapData(zone_idx)[map_idx + 1] == 0xFFFFFFFF)
+                            if(led_x < matrix.width - 1 && map_idx + 1 < matrix.map.size() && matrix.map[map_idx + 1] == 0xFFFFFFFF)
                             {
                                 if( ( controller->GetLEDDisplayName(color_idx) == KEY_EN_TAB        )
                                  || ( controller->GetLEDDisplayName(color_idx) == KEY_EN_CAPS_LOCK  )
@@ -1322,12 +1335,12 @@ void DeviceView::InitDeviceView()
                             if( ( controller->GetLEDDisplayName(color_idx) == KEY_EN_NUMPAD_ENTER   )
                              || ( controller->GetLEDDisplayName(color_idx) == KEY_EN_NUMPAD_PLUS    ) )
                             {
-                                if(led_y < controller->GetZoneMatrixMapHeight(zone_idx) - 1 && controller->GetZoneMatrixMapData(zone_idx)[map_idx + controller->GetZoneMatrixMapWidth(zone_idx)] == 0xFFFFFFFF)
+                                if(led_y < matrix.height - 1 && map_idx + matrix.width < matrix.map.size() && matrix.map[map_idx + matrix.width] == 0xFFFFFFFF)
                                 {
                                     led_pos[color_idx].matrix_h += 1.0f;
                                 }
                                 /* TODO: check if there isn't another widened key above */
-                                else if(led_y > 0 && controller->GetZoneMatrixMapData(zone_idx)[map_idx - controller->GetZoneMatrixMapWidth(zone_idx)] == 0xFFFFFFFF)
+                                else if(led_y > 0 && matrix.map[map_idx - matrix.width] == 0xFFFFFFFF)
                                 {
                                     led_pos[color_idx].matrix_y -= 1.0f;
                                     led_pos[color_idx].matrix_h += 1.0f;
@@ -1335,12 +1348,12 @@ void DeviceView::InitDeviceView()
                             }
                             else if(controller->GetLEDDisplayName(color_idx) == KEY_EN_SPACE)
                             {
-                                for(unsigned int map_idx2 = map_idx - 1; map_idx2 > led_y * controller->GetZoneMatrixMapWidth(zone_idx) && controller->GetZoneMatrixMapData(zone_idx)[map_idx2] == 0xFFFFFFFF; map_idx2--)
+                                for(std::size_t map_idx2 = map_idx; map_idx2 > (std::size_t)led_y * matrix.width && matrix.map[map_idx2 - 1] == 0xFFFFFFFF; map_idx2--)
                                 {
                                     led_pos[color_idx].matrix_x -= 1.0f;
                                     led_pos[color_idx].matrix_w += 1.0f;
                                 }
-                                for(unsigned int map_idx2 = map_idx + 1; map_idx2 < (led_y + 1) * controller->GetZoneMatrixMapWidth(zone_idx) && controller->GetZoneMatrixMapData(zone_idx)[map_idx2] == 0xFFFFFFFF; map_idx2++)
+                                for(std::size_t map_idx2 = map_idx + 1; map_idx2 < std::min(matrix.map.size(), ((std::size_t)led_y + 1) * matrix.width) && matrix.map[map_idx2] == 0xFFFFFFFF; map_idx2++)
                                 {
                                     led_pos[color_idx].matrix_w += 1.0f;
                                 }
@@ -1350,8 +1363,8 @@ void DeviceView::InitDeviceView()
                 }
             }
 
-            current_y += controller->GetZoneMatrixMapHeight(zone_idx);
-            for(unsigned int segment_idx = 0; segment_idx < controller->GetZoneSegmentCount(zone_idx); segment_idx++)
+            current_y += source.matrix_map.height;
+            for(unsigned int segment_idx = 0; segment_idx < zone_segment_counts[zone_idx]; segment_idx++)
             {
                 segment_pos[segment_count].matrix_x = zone_pos[zone_idx].matrix_x;
                 segment_pos[segment_count].matrix_y = current_y + SIZE_TEXT;
@@ -1361,9 +1374,9 @@ void DeviceView::InitDeviceView()
                 segment_count++;
             }
         }
-        else if(controller->GetZoneSegmentCount(zone_idx) > 0)
+        else if(zone_segment_counts[zone_idx] > 0)
         {
-            for(unsigned int segment_idx = 0; segment_idx < controller->GetZoneSegmentCount(zone_idx); segment_idx++)
+            for(unsigned int segment_idx = 0; segment_idx < zone_segment_counts[zone_idx]; segment_idx++)
             {
                 /*-----------------------------------------*\
                 | Calculate segment label position and size |
@@ -1374,22 +1387,24 @@ void DeviceView::InitDeviceView()
                 segment_pos[segment_count].matrix_h = SIZE_TEXT - PAD_TEXT;
                 current_y                          += PAD_SEGMENT;
 
-                segment_count++;
+                const segment& layout_segment = source.segments[segment_idx];
+                const unsigned int start = std::min(layout_segment.start_idx, zone_led_counts[zone_idx]);
+                const unsigned int leds_count = std::min(layout_segment.leds_count, zone_led_counts[zone_idx] - start);
 
-                if((controller->GetZoneSegmentType(zone_idx, segment_idx) == ZONE_TYPE_MATRIX)
-                || (controller->GetZoneSegmentType(zone_idx, segment_idx) == ZONE_TYPE_MATRIX_LOOP_X)
-                || (controller->GetZoneSegmentType(zone_idx, segment_idx) == ZONE_TYPE_MATRIX_LOOP_Y))
+                if((layout_segment.type == ZONE_TYPE_MATRIX)
+                || (layout_segment.type == ZONE_TYPE_MATRIX_LOOP_X)
+                || (layout_segment.type == ZONE_TYPE_MATRIX_LOOP_Y))
                 {
-                    for(unsigned int led_x = 0; led_x < controller->GetZoneSegmentMatrixMapWidth(zone_idx, segment_idx); led_x++)
+                    const matrix_map_type& matrix = layout_segment.matrix_map;
+                    for(unsigned int led_x = 0; led_x < matrix.width; led_x++)
                     {
-                        for(unsigned int led_y = 0; led_y < controller->GetZoneSegmentMatrixMapHeight(zone_idx, segment_idx); led_y++)
+                        for(unsigned int led_y = 0; led_y < matrix.height; led_y++)
                         {
-                            unsigned int map_idx    = led_y * controller->GetZoneSegmentMatrixMapWidth(zone_idx, segment_idx) + led_x;
-                            unsigned int color_idx  = controller->GetZoneSegmentMatrixMapData(zone_idx, segment_idx)[map_idx] + controller->GetZoneStartIndex(zone_idx) + controller->GetZoneSegmentStartIndex(zone_idx, segment_idx);
-
-                            if(controller->GetZoneSegmentMatrixMapData(zone_idx, segment_idx)[map_idx] != 0xFFFFFFFF && color_idx < led_pos.size())
+                            const std::size_t map_idx = (std::size_t)led_y * matrix.width + led_x;
+                            if(map_idx < matrix.map.size() && matrix.map[map_idx] < leds_count)
                             {
-                                led_pos[color_idx].matrix_x = (segment_pos[zone_idx].matrix_x + led_x + PAD_LED);
+                                unsigned int color_idx = source.start_idx + start + matrix.map[map_idx];
+                                led_pos[color_idx].matrix_x = (segment_pos[segment_count].matrix_x + led_x + PAD_LED);
                                 led_pos[color_idx].matrix_y = current_y + (led_y + PAD_LED);
 
                                 /*-------------------------*\
@@ -1403,7 +1418,7 @@ void DeviceView::InitDeviceView()
                         }
                     }
 
-                    current_y += controller->GetZoneSegmentMatrixMapHeight(zone_idx, segment_idx);
+                    current_y += matrix.height;
                 }
                 else
                 {
@@ -1411,11 +1426,9 @@ void DeviceView::InitDeviceView()
                     | Calculate LED box positions for       |
                     | segmented zones                       |
                     \*-------------------------------------*/
-                    unsigned int leds_count = controller->GetZoneSegmentLEDsCount(zone_idx, segment_idx);
-
                     for(unsigned int led_idx = 0; led_idx < leds_count; led_idx++)
                     {
-                        unsigned int led_pos_idx = controller->GetZoneStartIndex(zone_idx) + controller->GetZoneSegmentStartIndex(zone_idx, segment_idx) + led_idx;
+                        unsigned int led_pos_idx = source.start_idx + start + led_idx;
 
                         led_pos[led_pos_idx].matrix_x = zone_pos[zone_idx].matrix_x + ((led_idx % MAX_COLS) + PAD_LED);
                         led_pos[led_pos_idx].matrix_y = current_y + ((led_idx / MAX_COLS) + PAD_LED);
@@ -1430,6 +1443,7 @@ void DeviceView::InitDeviceView()
 
                     current_y += (leds_count / MAX_COLS) + ((leds_count % MAX_COLS) > 0);
                 }
+                segment_count++;
             }
         }
         else
@@ -1438,11 +1452,11 @@ void DeviceView::InitDeviceView()
             | Calculate LED box positions for single/linear |
             | zones                                         |
             \*---------------------------------------------*/
-            unsigned int leds_count = controller->GetLEDsInZone((unsigned int)zone_idx);
+            unsigned int leds_count = zone_led_counts[zone_idx];
 
             for(unsigned int led_idx = 0; led_idx < leds_count; led_idx++)
             {
-                unsigned int led_pos_idx = controller->GetZoneStartIndex(zone_idx) + led_idx;
+                unsigned int led_pos_idx = source.start_idx + led_idx;
 
                 led_pos[led_pos_idx].matrix_x = zone_pos[zone_idx].matrix_x + ((led_idx % MAX_COLS) + PAD_LED);
                 led_pos[led_pos_idx].matrix_y = current_y + ((led_idx / MAX_COLS) + PAD_LED);
@@ -1468,7 +1482,7 @@ void DeviceView::InitDeviceView()
     /*-----------------------------------------------------*\
     | Update LED labels                                     |
     \*-----------------------------------------------------*/
-    for(unsigned int led_idx = 0; led_idx < controller->GetLEDCount(); led_idx++)
+    for(unsigned int led_idx = 0; led_idx < led_count; led_idx++)
     {
         std::map<std::string, led_label>::const_iterator it = led_label_lookup.find(controller->GetLEDDisplayName((unsigned int)led_idx));
 
@@ -1493,7 +1507,7 @@ void DeviceView::InitDeviceView()
     | thing becomes too tall, we ignore it and let the view |
     | widget take care of it                                |
     \*-----------------------------------------------------*/
-    float atom = 1.0f / max_width;
+    float atom = 1.0f / std::max(max_width, 1u);
 
     for(std::size_t zone_idx = 0; zone_idx < zone_pos.size(); zone_idx++)
     {
@@ -1520,6 +1534,14 @@ void DeviceView::InitDeviceView()
     }
 
     matrix_h *= atom;
+
+    unsigned int positioned_leds = std::count_if(led_pos.begin(), led_pos.end(),
+                                                 [](const matrix_pos_size_type& position)
+                                                 {
+                                                     return position.matrix_w > 0 && position.matrix_h > 0;
+                                                 });
+    LOG_DEBUG("[LED View] %s: rebuilt layout zones=%u segments=%u LED slots=%u positioned=%u",
+              controller->GetDisplayName().c_str(), zone_count, segment_count, led_count, positioned_leds);
 
     /*-----------------------------------------------------*\
     | Update cached size and offset                         |
@@ -1549,14 +1571,14 @@ void DeviceView::UpdateSelection()
     \*-----------------------------------------------------*/
     selected_leds.clear();
     selection_flags.clear();
-    selection_flags.resize(controller->GetLEDCount());
+    selection_flags.resize(led_pos.size());
 
     /*-----------------------------------------------------*\
     | Get normalized selection rect                         |
     \*-----------------------------------------------------*/
     QRect sel = selection_rect.normalized();
 
-    for(unsigned int led_idx = 0; led_idx < controller->GetLEDCount(); led_idx++)
+    for(unsigned int led_idx = 0; led_idx < led_pos.size(); led_idx++)
     {
         /*-------------------------------------------------*\
         | Check intersection                                |
@@ -1574,7 +1596,7 @@ void DeviceView::UpdateSelection()
         {
             selection_flags[led_idx] = 1;
         }
-        if(ctrl_down)
+        if(ctrl_down && led_idx < previous_flags.size())
         {
             selection_flags[led_idx] = selection_flags[led_idx] ^ previous_flags[led_idx];
         }

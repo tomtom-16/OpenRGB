@@ -83,6 +83,7 @@ private:
     | Zone tracking variables                               |
     \*-----------------------------------------------------*/
     std::vector<bool>                   empty_zones;
+    std::vector<unsigned int>           zone_segment_counts;
 
     /*-----------------------------------------------------*\
     | Size tracking variables                               |
