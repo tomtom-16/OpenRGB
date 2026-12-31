@@ -14,12 +14,12 @@
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
-#include <csignal>
 #include <fstream>
 #include <future>
+#ifndef _WIN32
+#include <csignal>
 #include <sys/resource.h>
-#include <arpa/inet.h>
-#include <unistd.h>
+#endif
 #include <chrono>
 #include <thread>
 #include <memory>
@@ -35,7 +35,11 @@
 #include <QSpinBox>
 #include <QTabBar>
 #include <QTabWidget>
+#include <QTcpServer>
 #include <QTemporaryDir>
+#ifdef _WIN32
+#include <qt_windows.h>
+#endif
 #include "AsusAuraMainboardController.h"
 #include "DetectionManager.h"
 #include "DeviceView.h"
@@ -939,7 +943,7 @@ static void TestProfileWrites()
 {
     QTemporaryDir directory;
     Require(directory.isValid(), "PROFILE-001 temporary directory");
-    const filesystem::path root = directory.path().toStdString();
+    const filesystem::path root = filesystem::u8path(directory.path().toStdString());
     ProfileManager profiles(root);
 
     filesystem::create_directory(root / "profiles" / "blocked.json");
@@ -958,6 +962,17 @@ static void TestProfileWrites()
             "PROFILE-001 preserve previous file on serialization failure");
     json large = initial;
     large["padding"] = std::string(16384, 'a');
+#ifdef _WIN32
+    // Deny deletion or replacement while the existing file is open.
+    const filesystem::path destination = root / "profiles" / "fixture.json";
+    HANDLE locked = CreateFileW(destination.c_str(), GENERIC_READ, FILE_SHARE_READ,
+                                nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Require(locked != INVALID_HANDLE_VALUE, "PROFILE-001 lock existing profile");
+    const bool saved = profiles.SaveProfileFromJSON(large);
+    CloseHandle(locked);
+    Require(!saved && profiles.ReadProfileJSON("fixture") == initial,
+            "PROFILE-001 failed replacement must preserve the previous JSON");
+#else
     struct rlimit original_limit;
     Require(getrlimit(RLIMIT_FSIZE, &original_limit) == 0, "PROFILE-001 read file-size limit");
     struct rlimit small_limit = original_limit;
@@ -970,6 +985,7 @@ static void TestProfileWrites()
     Require(limit_set == 0 && limit_reset == 0, "PROFILE-001 configure a short write");
     Require(!saved && profiles.ReadProfileJSON("fixture") == initial,
             "PROFILE-001 partial write must preserve the previous JSON");
+#endif
     Require(profiles.SaveProfileFromJSON(large) && profiles.ReadProfileJSON("fixture") == large,
             "PROFILE-001 a subsequent atomic replacement succeeds");
     std::ofstream(root / "profiles" / "incomplete.json") << "{";
@@ -978,24 +994,16 @@ static void TestProfileWrites()
 
 static unsigned short AvailableLoopbackPort()
 {
-    const int fd = socket(AF_INET, SOCK_STREAM, 0);
-    Require(fd >= 0, "Loopback test socket");
-    sockaddr_in address = {};
-    address.sin_family = AF_INET;
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    socklen_t address_size = sizeof(address);
-    const bool ready = bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0
-                    && getsockname(fd, reinterpret_cast<sockaddr*>(&address), &address_size) == 0;
-    close(fd);
-    Require(ready, "Loopback test ephemeral port");
-    return(ntohs(address.sin_port));
+    QTcpServer server;
+    Require(server.listen(QHostAddress::LocalHost), "Loopback test ephemeral port");
+    return(server.serverPort());
 }
 
 static void TestProfileSaveAcknowledgement()
 {
     QTemporaryDir directory;
     Require(directory.isValid(), "PROFILE-001 temporary server directory");
-    const filesystem::path root = directory.path().toStdString();
+    const filesystem::path root = filesystem::u8path(directory.path().toStdString());
     ProfileManager profiles(root);
     SettingsManager settings;
     settings.LoadSettings(root / "settings.json");
@@ -1053,7 +1061,7 @@ static void TestProfileMigration()
 {
     QTemporaryDir directory;
     Require(directory.isValid(), "PROFILE-004 temporary directory");
-    const filesystem::path root = directory.path().toStdString();
+    const filesystem::path root = filesystem::u8path(directory.path().toStdString());
     ProfileManager profiles(root);
     auto board = MakeBoard(false);
     board->ResizeZone(0, 7);
@@ -1294,7 +1302,14 @@ int main(int argc, char** argv)
         return(1);
     }
 
+#ifdef _WIN32
+    if(_wputenv_s(L"APPDATA", directory.path().toStdWString().c_str()) != 0)
+    {
+        return(1);
+    }
+#else
     qputenv("XDG_CONFIG_HOME", directory.path().toUtf8());
+#endif
     QApplication app(argc, argv);
     int status = 0;
 

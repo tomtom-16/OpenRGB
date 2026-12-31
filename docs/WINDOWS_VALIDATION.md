@@ -15,16 +15,9 @@ Get-PnpDevice -PresentOnly | Where-Object InstanceId -match 'VID_0B05&PID_19AF'
 
 ## Démarrer avec une configuration isolée
 
-Depuis le dossier contenant l'exécutable déployé, ouvrir `cmd.exe` et lancer les commandes suivantes. Utiliser la console de logs d'OpenRGB ou le journal écrit dans le répertoire de configuration pour collecter les messages si la redirection est vide.
+Suivre le [guide VS Code](DEVELOPMENT_WINDOWS_VSCODE.md) pour rediriger `APPDATA` avant le démarrage et passer `--config` vers le dossier du fork. Relever le commit affiché par `--version` dans cet environnement. Utiliser la console de logs d'OpenRGB ou les fichiers sous `.build/windows/appdata/OpenRGB/logs`.
 
-```bat
-mkdir "%TEMP%\OpenRGB-b660f-phase2"
-OpenRGB.exe --version
-OpenRGB.exe --gui --nodetect --noautoconnect --config "%TEMP%\OpenRGB-b660f-phase2" --loglevel 6 -v
-OpenRGB.exe --gui --noautoconnect --config "%TEMP%\OpenRGB-b660f-phase2" --loglevel 6 -v
-```
-
-Observer d'abord l'ouverture de l'interface sans scan. Fermer cette instance avant le lancement avec scan.
+Observer d'abord l'ouverture de l'interface avec `--nodetect` et `--noautoconnect`, puis fermer l'instance. Après accord, retirer `--nodetect` pour la première détection H1. Attendre la fin du scan et consigner le résultat avant de poursuivre H1 ou de passer à un autre cas.
 
 ## Exécuter les cas sur la carte
 
@@ -53,8 +46,17 @@ Exécuter ces cas après validation du transfert. Utiliser uniquement des taille
 
 Pour recueillir les événements, reprendre la commande de lancement avec scan et journalisation ci-dessus, puis filtrer les lignes contenant `[LED View]`. Relever la zone, le mode ou type de couleur, les valeurs `requested` et `open`, le nombre `LEDs` et, après modification de topologie, les valeurs `LED slots` et `positioned`. Fournir une capture du bouton et du cadre lors d’un écart. Masquer les identifiants avant partage.
 
+## Premier retour sur matériel — phase 3
+
+Observations du propriétaire sur la Release Windows 11 x64, lancée en administrateur, au commit `4dc4cf99`. Le journal confirme la détection de la ROG STRIX B660-F GAMING WIFI et le chargement du profil de démarrage. La session utilisait le dossier de l’installation officielle. Pour les prochains essais, utiliser le dossier dédié indiqué dans le [guide VS Code](DEVELOPMENT_WINDOWS_VSCODE.md#4-lancer-et-déboguer-sans-détection).
+
+- **H2, contrôle du bouton.** Sur la B660-F, « Éditer la zone » reste disponible et réagit comme attendu.
+- **L3, passage de Breathing à Direct.** Sur la B660-F, la vue LED ne s’affiche pas en Breathing. Après passage en Direct, les LED apparaissent dans la vue. L’écran MSI et le clavier Logitech affichent aussi leurs LED dans les modes testés par le propriétaire.
+
+Le résultat sur la B660-F correspond au critère de la vue LED, qui exige un mode avec couleur par LED. Ces observations couvrent les étapes ci-dessus. Le relevé du firmware et du mappage physique ainsi que les autres étapes de H2 et L3 restent à exécuter. [Critère de visibilité dans le code](../qt/OpenRGBDevicePage/OpenRGBDevicePage.cpp#L247), [modes Aura](../Controllers/AsusAuraUSBController/AsusAuraUSBController/RGBController_AsusAuraUSB.cpp).
+
 ## Robustesse — phase 2.3
 
-Le transfert attend l’accord du propriétaire. Rejouer P1 à P7 sur le kit Windows x64, puis les cas C1, C2, Q2, Q3 et L1 à L6 avant la campagne matérielle. Pour P1, le banc qmake de phase 2 utilise les symboles HID Unix. Reproduire sur Windows les échecs avec des dossiers temporaires, un fichier verrouillé qui interdit le remplacement et une destination indisponible. Relire le JSON déjà présent après chaque échec. Conserver une copie des sources historiques du cas P2 et vérifier le réessai après libération de la destination. [Plan de test](TEST_PLAN.md#phase-23--robustesse).
+Rejouer les cas simulés via **OpenRGB — Compiler et exécuter les régressions** sur le kit Windows x64. Pour P1, le banc Windows utilise des dossiers temporaires, une destination indisponible et un fichier verrouillé qui interdit le remplacement. Il relit le JSON précédent avant de réessayer la sauvegarde. Pour P2, conserver une copie des sources historiques et vérifier le réessai après libération de la destination. [Plan de test](TEST_PLAN.md#phase-23--robustesse).
 
-Contrôler la restauration après redémarrage en Direct, Static et Off, ainsi que l’annulation de l’édition de segments. Les essais qui font volontairement chevaucher chargement de profil, émission de trames et redétection dépendent de la décision sur THREAD-001 et THREAD-002. [Rapport 2.3](PHASE_2_3_REPORT.md#analyse-préalable-de-la-concurrence).
+Contrôler la restauration après redémarrage en Direct, Static et Off, ainsi que l’annulation de l’édition de segments. Procéder séquentiellement. Attendre la fin du chargement ou de la détection et arrêter tout producteur de mises à jour continues avant de passer à une autre opération. Les scénarios de chevauchement restent reportés avec THREAD-001 et THREAD-002. [Rapport 2.3](PHASE_2_3_REPORT.md#analyse-préalable-de-la-concurrence).

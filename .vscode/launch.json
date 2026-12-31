@@ -1,0 +1,33 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "OpenRGB Debug — sans détection",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/.build/windows/debug/debug/OpenRGB.exe",
+            "args": [
+                "--gui",
+                "--nodetect",
+                "--noautoconnect",
+                "--config",
+                "${workspaceFolder}/.build/windows/appdata/OpenRGB",
+                "--loglevel",
+                "6",
+                "-v"
+            ],
+            "cwd": "${workspaceFolder}/.build/windows/debug/debug",
+            "environment": [
+                {
+                    "name": "APPDATA",
+                    "value": "${workspaceFolder}/.build/windows/appdata"
+                }
+            ],
+            "console": "integratedTerminal",
+            "sourceFileMap": {
+                "O:\\OpenRGB\\": "${workspaceFolder}\\"
+            },
+            "preLaunchTask": "OpenRGB — Préparer le lancement Debug"
+        }
+    ]
+}

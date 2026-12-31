@@ -834,9 +834,14 @@ macx:contains(QMAKE_HOST.arch, x86_64) {
 
 # The regression runner replaces normal startup with an in-memory HID fixture.
 contains(CONFIG, phase2_regression) {
-    !unix: error("The phase2_regression fixture requires Unix HID symbol linking")
     TARGET = OpenRGBPhase2Tests
+    QT += network
     SOURCES -= startup/main_FreeBSD_Linux_MacOS.cpp
+    win32 {
+        CONFIG += console
+        SOURCES -= startup/main_Windows.cpp
+        LIBS += -lshell32
+    }
     SOURCES += tests/Phase2Regression.cpp
 }
 

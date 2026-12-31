@@ -58,9 +58,11 @@ Les cas L1 à L6 s’ajoutent au runner de phase 2. Ils utilisent les widgets de
 
 Les cas P1 à P5 et P7 sont inclus dans le banc qmake `CONFIG+=phase2_regression`. P6 utilise deux exécutions séparées sur le bouclage `127.0.0.1`, avec un port temporaire. Le test doit disposer des droits d’écoute et de connexion TCP locale.
 
+Sous Windows, la tâche **OpenRGB — Compiler et exécuter les régressions** lance le banc et les deux sessions de bouclage. [Guide VS Code](DEVELOPMENT_WINDOWS_VSCODE.md).
+
 | Cas | Anomalie | Vérification |
 | --- | --- | --- |
-| P1 | PROFILE-001 | Destinations occupées par des répertoires pour les profils et la configuration. Propagation vers les variantes de sauvegarde. UTF-8 invalide, écriture partielle obtenue par `RLIMIT_FSIZE`, conservation du JSON précédent, remplacement et rejet d’un document tronqué. |
+| P1 | PROFILE-001 | Destinations occupées par des répertoires pour les profils et la configuration. Propagation vers les variantes de sauvegarde. UTF-8 invalide, écriture partielle via `RLIMIT_FSIZE` sous Unix ou remplacement empêché par un fichier verrouillé sous Windows, conservation du JSON précédent, remplacement et rejet d’un document tronqué. |
 | P2 | PROFILE-004 | Fichiers temporaires `.ors` et `.orp`, réessai après échec des deux destinations, restauration de la taille, priorité du JSON et de l’archive, enregistrement incomplet, et version de profil 1 utilisant le protocole binaire 0. |
 | P3 | MODE-001 | Direct et Static réordonnés, Off dans un catalogue de taille différente, restauration de la topologie et des couleurs, capacités divergentes, index invalide et catalogue sauvegardé vide. |
 | P4 | UI-001 | Bouton de retrait désactivé sur liste vide et action vide sans flag. Retrait du dernier groupe vide créant une configuration explicitement vide. |

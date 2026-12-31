@@ -1,5 +1,7 @@
 # Compiler pour Windows 11 x64
 
+Pour le développement local avec Debug, Release et le banc de régression, suivre le [guide VS Code](DEVELOPMENT_WINDOWS_VSCODE.md). La recette ci-dessous reprend la construction du paquet Release de la CI.
+
 ## Kit de référence
 
 Utiliser un hôte Windows ou un runner Windows x64. La CI du dépôt est la référence pour reproduire le kit **Qt 6.8.3, MSVC 2022 x64**. Une variante Qt 5.15.0 / MSVC 2019 existe dans la CI. Aucun build Windows n'a été exécuté pendant l'audit. [CI x64](../.gitlab-ci.yml#L541), [variante Qt 5](../.gitlab-ci.yml#L580), [plateformes Qt 6.8](https://doc.qt.io/qt-6.8/windows.html).
@@ -34,9 +36,12 @@ dumpbin /dependents release\OpenRGB.exe
 Utiliser le répertoire produit par la recette choisie. Vérifier la machine x64, les DLL du projet, le plugin de plateforme Qt et le démarrage sur Windows 11 avec une configuration propre. Le premier lancement utilise un chemin de configuration isolé et désactive la détection initiale et la connexion automatique à un serveur local. La détection physique constitue une étape distincte du [plan de test](TEST_PLAN.md). [Options CLI](../cli.cpp#L420), [configuration isolée](../cli.cpp#L449).
 
 ```bat
-mkdir "%TEMP%\OpenRGB-audit-clean"
-"OpenRGB Windows 64-bit\OpenRGB.exe" --gui --nodetect --noautoconnect --config "%TEMP%\OpenRGB-audit-clean"
+set "APPDATA=%TEMP%\OpenRGB-audit-clean"
+mkdir "%APPDATA%\OpenRGB"
+"OpenRGB Windows 64-bit\OpenRGB.exe" --gui --nodetect --noautoconnect --config "%APPDATA%\OpenRGB"
 ```
+
+Exécuter ces commandes dans une fenêtre `cmd.exe` dédiée et la fermer à la fin de l’essai. La redirection de `APPDATA` isole les lectures effectuées avant le traitement de `--config`.
 
 ## Qualification de phase 2
 
