@@ -252,7 +252,7 @@ void OpenRGBZoneEditorDialog::on_SliderZoneSize_valueChanged(int value)
     CheckSegmentsValidity();
 }
 
-void OpenRGBZoneEditorDialog::on_segment_lineedit_textChanged()
+void OpenRGBZoneEditorDialog::OnSegmentTextChanged()
 {
     if((edit_zone.flags & ZONE_FLAG_MANUALLY_CONFIGURED_SEGMENTS) == 0)
     {
@@ -303,7 +303,7 @@ void SegmentTreeWidgetItem::on_button_matrix_map_clicked()
     ((QPushButton*)(treeWidget()->itemWidget(this, 2)))->setText(QString::number(matrix_map.height) + "x" + QString::number(matrix_map.width));
 }
 
-void OpenRGBZoneEditorDialog::on_segment_slider_valueChanged(int)
+void OpenRGBZoneEditorDialog::OnSegmentSliderChanged(int)
 {
     if((edit_zone.flags & ZONE_FLAG_MANUALLY_CONFIGURED_SEGMENTS) == 0)
     {
@@ -531,9 +531,9 @@ void OpenRGBZoneEditorDialog::AddSegmentRowInternal(QString name, unsigned int l
     /*-----------------------------------------------------*\
     | Connect signals for handling slider and line edits    |
     \*-----------------------------------------------------*/
-    connect(lineedit_name, &QLineEdit::textChanged, this, &OpenRGBZoneEditorDialog::on_segment_lineedit_textChanged);
-    connect(slider_length, &QSlider::valueChanged, this, &OpenRGBZoneEditorDialog::on_segment_slider_valueChanged);
-    connect(lineedit_length, &QLineEdit::textChanged, this, &OpenRGBZoneEditorDialog::on_segment_lineedit_textChanged);
+    connect(lineedit_name, &QLineEdit::textChanged, this, &OpenRGBZoneEditorDialog::OnSegmentTextChanged);
+    connect(slider_length, &QSlider::valueChanged, this, &OpenRGBZoneEditorDialog::OnSegmentSliderChanged);
+    connect(lineedit_length, &QLineEdit::textChanged, this, &OpenRGBZoneEditorDialog::OnSegmentTextChanged);
     connect(button_matrix_map, SIGNAL(clicked()), new_item, SLOT(on_button_matrix_map_clicked()));
 
     ui->SegmentsTreeWidget->expandAll();

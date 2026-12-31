@@ -1553,7 +1553,7 @@ void OpenRGBDevicePage::UpdateModeUi()
             speed_max           = 0;
         }
     }
-    else if(selected_mode < (int)device->GetModeCount())
+    else if(selected_mode >= 0 && selected_mode < (int)device->GetModeCount())
     {
         enable_controls         = selected_all_zones || (device->GetZoneCount() <= 1);
         brightness              = device->GetModeBrightness(selected_mode);
