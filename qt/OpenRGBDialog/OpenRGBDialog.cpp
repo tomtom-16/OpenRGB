@@ -1250,6 +1250,8 @@ void OpenRGBDialog::UpdateDevicesList()
                     this,
                     SLOT(onDeviceListShowHide()));
 
+            connect(NewPage, &OpenRGBDevicePage::DeviceViewStateChanged, this, &OpenRGBDialog::UpdateLEDViewButton);
+
             if(controllers[controller_idx]->GetHidden())
             {
                 hidden_pages.push_back(NewPage);
@@ -1345,16 +1347,13 @@ void OpenRGBDialog::UpdateDevicesList()
     /*-----------------------------------------------------*\
     | Remove all remaining device tabs                      |
     \*-----------------------------------------------------*/
-    unsigned int tab_count  = ui->DevicesTabBar->count();
-    unsigned int base_tab   = controller_tab_count;
-
-    for(std::size_t tab_idx = base_tab; tab_idx < tab_count; tab_idx++)
+    for(int tab_idx = ui->DevicesTabBar->count() - 1; tab_idx >= (int)controller_tab_count; tab_idx--)
     {
-        QWidget* tab_widget = ui->DevicesTabBar->widget(base_tab);
+        QWidget* tab_widget = ui->DevicesTabBar->widget(tab_idx);
 
         if(dynamic_cast<OpenRGBPluginContainer*>(tab_widget) == nullptr)
         {
-            ui->DevicesTabBar->removeTab(base_tab);
+            ui->DevicesTabBar->removeTab(tab_idx);
             delete tab_widget;
         }
     }
@@ -1386,7 +1385,7 @@ void OpenRGBDialog::UpdateDevicesList()
     }
 
     bool found = true;
-    base_tab   = (unsigned int)controllers.size();
+    unsigned int base_tab = (unsigned int)controllers.size();
 
     while(found)
     {
@@ -1413,10 +1412,7 @@ void OpenRGBDialog::UpdateDevicesList()
         }
     }
 
-    if(device_view_showing)
-    {
-        ShowLEDView();
-    }
+    UpdateLEDViews();
 }
 
 void OpenRGBDialog::SetLanguage(std::string locale)
@@ -1577,6 +1573,7 @@ void OpenRGBDialog::on_QuickWhite()
 void OpenRGBDialog::onDeviceListShowHide()
 {
     ShowHideDevicesList();
+    UpdateLEDViews();
 }
 
 void OpenRGBDialog::onDeviceListUpdated()
@@ -1601,17 +1598,8 @@ void OpenRGBDialog::onDetectionProgressUpdated()
 
 void OpenRGBDialog::onDetectionStarted()
 {
-    /*-----------------------------------------------------*\
-    | Hide devices view on rescan so it stops handling      |
-    | paint events.                                         |
-    | Memorize previous value of device_view_showing and    |
-    | restore it.                                           |
-    \*-----------------------------------------------------*/
-    bool device_view_showing_prev = device_view_showing;
-
-    HideLEDView();
-
-    device_view_showing = device_view_showing_prev;
+    device_view_suspended = true;
+    UpdateLEDViews();
 
     /*-----------------------------------------------------*\
     | Show the detection progress bar.                      |
@@ -1648,10 +1636,8 @@ void OpenRGBDialog::onDetectionEnded()
         PluginsPage->RefreshList();
     }
 
-    if(device_view_showing)
-    {
-        ShowLEDView();
-    }
+    device_view_suspended = false;
+    UpdateLEDViews();
 
     /*-----------------------------------------------------*\
     | Load the on open automatic profile                    |
@@ -1837,10 +1823,13 @@ void OpenRGBDialog::onSettingsUpdated()
     \*-----------------------------------------------------*/
     json                ui_settings         = settings_manager->GetSettings("UserInterface");
 
-    if(JsonUtils::JsonGetBool(ui_settings, "show_led_view"))
+    bool show_led_view = JsonUtils::JsonGetBool(ui_settings, "show_led_view");
+    if(show_led_view && !show_led_view_by_default)
     {
-        ShowLEDView();
+        device_view_requested = true;
+        UpdateLEDViews();
     }
+    show_led_view_by_default = show_led_view;
 
     force_compact_tabs                      = JsonUtils::JsonGetBool(ui_settings, "compact_tabs");
     UpdateTabs();
@@ -2180,19 +2169,13 @@ void OpenRGBDialog::on_ButtonDeleteProfile_clicked()
     }
 }
 
-void OpenRGBDialog::on_ButtonToggleDeviceView_clicked()
+void OpenRGBDialog::on_ButtonToggleDeviceView_clicked(bool checked)
 {
-    if(device_view_showing)
-    {
-        HideLEDView();
-    }
-    else
-    {
-        ShowLEDView();
-    }
+    device_view_requested = checked;
+    UpdateLEDViews();
 }
 
-void OpenRGBDialog::ShowLEDView()
+void OpenRGBDialog::UpdateLEDViews()
 {
     for(int device = 0; device < ui->DevicesTabBar->count(); device++)
     {
@@ -2204,19 +2187,18 @@ void OpenRGBDialog::ShowLEDView()
         \*-------------------------------------------------*/
         if(device_page)
         {
-            device_page->ShowDeviceView();
+            device_page->SetDeviceViewRequested(device_view_requested && !device_view_suspended);
         }
     }
-    device_view_showing = true;
+    UpdateLEDViewButton();
 }
 
-void OpenRGBDialog::HideLEDView()
+void OpenRGBDialog::UpdateLEDViewButton()
 {
-    for(int device = 0; device < ui->DevicesTabBar->count(); device++)
-    {
-        qobject_cast<OpenRGBDevicePage *>(ui->DevicesTabBar->widget(device))->HideDeviceView();
-    }
-    device_view_showing = false;
+    OpenRGBDevicePage* page = qobject_cast<OpenRGBDevicePage*>(ui->DevicesTabBar->currentWidget());
+    bool available = page && !device_view_suspended && page->CanShowDeviceView();
+    ui->ButtonToggleDeviceView->setEnabled(available);
+    ui->ButtonToggleDeviceView->setChecked(available && page->IsDeviceViewOpen());
 }
 
 
@@ -2369,6 +2351,7 @@ void OpenRGBDialog::on_InformationTabBar_currentChanged(int tab_idx)
 void OpenRGBDialog::on_DevicesTabBar_currentChanged(int tab_idx)
 {
     TogglePluginsVisibility(tab_idx, ui->DevicesTabBar);
+    UpdateLEDViewButton();
 }
 
 void OpenRGBDialog::on_MainTabBar_currentChanged(int tab_idx)
