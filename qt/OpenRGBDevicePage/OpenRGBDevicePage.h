@@ -89,6 +89,7 @@ private:
     void ColorChanged();
     void GetSelectedMode(bool * selected_zone_mode, int * selected_mode);
     void GetSelectedZone(bool * selected_all_zones, int * selected_zone, int * selected_segment);
+    bool CanEditSelection(bool selected_all_zones, int selected_zone, int selected_segment);
     void SetSelectedZone(bool selected_all_zones, int selected_zone, int selected_segment);
     QString ModeDescription(const std::string mode_name);
 
