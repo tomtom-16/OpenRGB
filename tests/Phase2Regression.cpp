@@ -1,0 +1,613 @@
+/*---------------------------------------------------------*\
+| Phase2Regression.cpp                                      |
+|                                                           |
+|   Aura USB and zone editor regression tests                |
+|                                                           |
+|   OpenRGB B660-F fork contributors           31 Dec 2026  |
+|                                                           |
+|   This file is part of the OpenRGB project                |
+|   SPDX-License-Identifier: GPL-2.0-or-later               |
+\*---------------------------------------------------------*/
+
+#include <algorithm>
+#include <array>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cwchar>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <QApplication>
+#include <QComboBox>
+#include <QPointer>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QTemporaryDir>
+#include "AsusAuraMainboardController.h"
+#include "DetectionManager.h"
+#include "NetworkProtocol.h"
+#include "OpenRGBDeviceEditorDialog.h"
+#include "OpenRGBDevicePage.h"
+#include "OpenRGBZoneEditorDialog.h"
+#include "ProfileManager.h"
+#include "ResourceManager.h"
+#include "RGBController_AsusAuraMainboard.h"
+#include "RGBController_Dummy.h"
+
+#ifdef _MACOSX_X86_X64
+#include "macUSPCIOAccess.h"
+io_connect_t macUSPCIO_driver_connection;
+#endif
+
+enum class Fault
+{
+    None,
+    Open,
+    ConfigWrite,
+    ConfigRead,
+    ConfigTimeout,
+    ConfigShort,
+    ConfigID,
+    InvalidTopology,
+    NoFirmware,
+    ShortChannelInfo,
+    Gen1Write,
+    DirectSetupWrite,
+};
+
+struct hid_device_
+{
+    Fault fault;
+    bool fixed_zone;
+    unsigned char command = 0;
+    unsigned char selected_channel = 0;
+};
+
+static Fault next_fault = Fault::None;
+static int opened = 0;
+static int closed = 0;
+static std::mutex report_mutex;
+static std::vector<std::array<unsigned char, 65>> direct_reports;
+
+extern "C" hid_device* hid_open_path(const char*)
+{
+    if(next_fault == Fault::Open)
+    {
+        return(nullptr);
+    }
+
+    opened++;
+    return(new hid_device{next_fault, true});
+}
+
+extern "C" void hid_close(hid_device* dev)
+{
+    closed++;
+    delete dev;
+}
+
+extern "C" int hid_get_serial_number_string(hid_device*, wchar_t* serial, size_t length)
+{
+    const wchar_t value[] = L"phase2-simulation";
+    if(length < sizeof(value) / sizeof(value[0]))
+    {
+        return(-1);
+    }
+
+    std::wmemcpy(serial, value, sizeof(value) / sizeof(value[0]));
+    return(0);
+}
+
+extern "C" int hid_write(hid_device* dev, const unsigned char* report, size_t length)
+{
+    if(length != 65)
+    {
+        return(-1);
+    }
+
+    dev->command = report[1];
+    if(dev->command == AURA_MAINBOARD_SELECT_CHANNEL_INFO)
+    {
+        dev->selected_channel = report[2];
+    }
+
+    if((dev->fault == Fault::ConfigWrite && dev->command == AURA_REQUEST_CONFIG_TABLE)
+    || (dev->fault == Fault::Gen1Write && dev->command == 0x52)
+    || (dev->fault == Fault::DirectSetupWrite && dev->command == AURA_MAINBOARD_CONTROL_MODE_EFFECT))
+    {
+        return(4);
+    }
+
+    if(dev->command == AURA_CONTROL_MODE_DIRECT)
+    {
+        std::array<unsigned char, 65> copy;
+        std::copy_n(report, copy.size(), copy.begin());
+        std::lock_guard<std::mutex> lock(report_mutex);
+        direct_reports.push_back(copy);
+    }
+
+    return((int)length);
+}
+
+extern "C" int hid_read_timeout(hid_device* dev, unsigned char* report, size_t length, int timeout)
+{
+    if(timeout == 10)
+    {
+        return(0);
+    }
+
+    if(length != 65)
+    {
+        return(-1);
+    }
+
+    std::memset(report, 0, length);
+    report[0] = 0xEC;
+    switch(dev->command)
+    {
+    case AURA_REQUEST_FIRMWARE_VERSION:
+        if(dev->fault == Fault::NoFirmware)
+        {
+            return(0);
+        }
+
+        report[1] = 0x02;
+        std::memcpy(&report[2], "AULA3-AR32-123456", 16);
+        return(65);
+
+    case AURA_REQUEST_CONFIG_TABLE:
+        if(dev->fault == Fault::ConfigRead)
+        {
+            return(-1);
+        }
+
+        if(dev->fault == Fault::ConfigTimeout)
+        {
+            return(0);
+        }
+
+        report[1] = dev->fault == Fault::ConfigID ? 0x31 : 0x30;
+        report[4 + 0x02] = dev->fault == Fault::InvalidTopology ? 255 : 3;
+        report[4 + 0x1B] = dev->fixed_zone ? 2 : 0;
+        report[4 + 0x1D] = dev->fixed_zone ? 1 : 0;
+        return(dev->fault == Fault::ConfigShort ? 63 : 64);
+
+    case AURA_MAINBOARD_REQUEST_CHANNEL_INFO:
+        report[1] = AURA_MAINBOARD_SELECT_CHANNEL_INFO;
+        report[2] = dev->selected_channel;
+        report[5] = 20;
+        if(dev->selected_channel < 3)
+        {
+            report[3] = AURA_CHANNEL_TYPE_ADDRESSABLE | (2 - dev->selected_channel);
+        }
+        else if(dev->fixed_zone && dev->selected_channel == 3)
+        {
+            report[3] = AURA_CHANNEL_TYPE_FIXED;
+        }
+
+        return(dev->fault == Fault::ShortChannelInfo ? 3 : 6);
+
+    default:
+        return(0);
+    }
+}
+
+DetectedControllers DetectAsusAuraUSBTerminal(hid_device_info* info, const std::string& name);
+DetectedControllers DetectAsusAuraUSBAddressable(hid_device_info* info, const std::string& name);
+DetectedControllers DetectAsusAuraUSBMotherboards(hid_device_info* info, const std::string& name);
+DetectedControllers DetectAsusAuraUSBLiquidCoolers(hid_device_info* info, const std::string& name);
+DetectedControllers DetectAsusAuraUSBRyuoAIO(hid_device_info* info, const std::string& name);
+DetectedControllers DetectAsusAuraUSBROGStrixLC(hid_device_info* info, const std::string& name);
+
+static void Require(bool condition, const char* message)
+{
+    if(!condition)
+    {
+        throw std::runtime_error(message);
+    }
+}
+
+static std::unique_ptr<RGBController_AuraMainboard> MakeBoard(bool fixed_zone, bool target = true)
+{
+    opened++;
+    AuraUSBController::HIDHandle handle(new hid_device{next_fault, fixed_zone}, hid_close);
+    const char* name = target ? "ASUS ROG STRIX B660-F GAMING WIFI" : "ASUS Other Aura Mainboard";
+    std::unique_ptr<AuraMainboardController> transport =
+        std::make_unique<AuraMainboardController>(std::move(handle), "phase2-test", name);
+    return(std::make_unique<RGBController_AuraMainboard>(std::move(transport), AURA_MOTHERBOARD_3_PID));
+}
+
+static int FindMode(RGBController& controller, const char* name)
+{
+    for(unsigned int mode = 0; mode < controller.GetModeCount(); mode++)
+    {
+        if(controller.GetModeName(mode) == name)
+        {
+            return(mode);
+        }
+    }
+
+    throw std::runtime_error("Mode missing");
+}
+
+static void FlushEvents()
+{
+    QApplication::processEvents();
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+}
+
+static void TestHIDInitialization()
+{
+    hid_device_info info = {};
+    char path[] = "phase2-test";
+    info.path = path;
+    info.vendor_id = 0x0B05;
+    info.product_id = AURA_MOTHERBOARD_3_PID;
+    info.usage_page = 0xFF72;
+    info.usage = 0x00A1;
+
+    BasicHIDBlock filter = {};
+    filter.vid = info.vendor_id;
+    filter.pid = info.product_id;
+    filter.usage_page = info.usage_page;
+    filter.usage = info.usage;
+    filter.interface = HID_INTERFACE_ANY;
+    filter.bus = HID_BUS_ANY;
+    Require(filter.compare(&info), "D1 expected HID collection accepted");
+    info.usage = 0;
+    Require(!filter.compare(&info), "D1 unexpected HID collection rejected");
+    info.usage = 0x00A1;
+
+    const HIDDeviceDetectorFunction detectors[] = {DetectAsusAuraUSBTerminal, DetectAsusAuraUSBAddressable,
+                                                  DetectAsusAuraUSBMotherboards, DetectAsusAuraUSBLiquidCoolers};
+    const Fault failed_config[] = {Fault::Open, Fault::ConfigWrite, Fault::ConfigRead,
+                                   Fault::ConfigTimeout, Fault::ConfigShort, Fault::ConfigID, Fault::InvalidTopology};
+
+    for(const HIDDeviceDetectorFunction& detect : detectors)
+    {
+        for(Fault fault : failed_config)
+        {
+            next_fault = fault;
+            int closes_before = closed;
+            Require(detect(&info, "Phase 2 mock").empty(), "D1 failed device must not be registered");
+            Require(closed - closes_before == (fault == Fault::Open ? 0 : 1), "D1 exactly one close per opened handle");
+        }
+
+        for(Fault fault : {Fault::None, Fault::NoFirmware})
+        {
+            next_fault = fault;
+            DetectedControllers detected = detect(&info, "Phase 2 mock");
+            Require(detected.size() == 1, "D1 retry or optional firmware read");
+            std::unique_ptr<RGBController> controller(detected.front());
+            Require(controller->GetVersion().size() == (fault == Fault::None ? 16 : 0), "D1 bounded firmware string");
+        }
+    }
+
+    for(const HIDDeviceDetectorFunction& detect : {HIDDeviceDetectorFunction(DetectAsusAuraUSBRyuoAIO),
+                                                    HIDDeviceDetectorFunction(DetectAsusAuraUSBROGStrixLC)})
+    {
+        next_fault = Fault::ConfigShort;
+        int closes_before = closed;
+        Require(detect(&info, "Phase 2 older AIO").empty() && closed == closes_before + 1,
+                "D1/X1 older Aura cooler releases handle after short reply");
+        next_fault = Fault::None;
+        DetectedControllers detected = detect(&info, "Phase 2 older AIO");
+        Require(detected.size() == 1, "X1 older Aura cooler can still initialize");
+        std::unique_ptr<RGBController> controller(detected.front());
+        Require(controller->GetZoneCount() == 1, "X1 older Aura cooler retains its fixed zone");
+    }
+
+    for(Fault fault : {Fault::Gen1Write, Fault::DirectSetupWrite})
+    {
+        next_fault = fault;
+        Require(DetectAsusAuraUSBMotherboards(&info, "").empty(), "D1 required setup failure must not be registered");
+    }
+
+    next_fault = Fault::None;
+    {
+        AuraMainboardController mapped(AuraUSBController::HIDHandle(hid_open_path(path), hid_close), path, "Mock");
+        Require(mapped.GetAuraDevices().size() == 4 && mapped.GetAuraDevices()[0].effect_channel == 3
+                && mapped.GetAuraDevices()[1].effect_channel == 2, "D2 reported effect channel mapping");
+    }
+
+    next_fault = Fault::ShortChannelInfo;
+    {
+        AuraMainboardController fallback(AuraUSBController::HIDHandle(hid_open_path(path), hid_close), path, "Mock");
+        Require(fallback.GetAuraDevices()[0].effect_channel == 3 && fallback.GetAuraDevices()[1].effect_channel == 0,
+                "D2 AULA3 fallback after short channel description");
+    }
+
+    Require(opened == closed, "D1 all opened handles closed");
+    next_fault = Fault::None;
+}
+
+static void TestSizesAndPersistence()
+{
+    std::unique_ptr<RGBController_AuraMainboard> board = MakeBoard(false);
+    Require(board->GetZoneCount() == 3, "C1 simulated board exposes three independent ARGB zones");
+    board->ResizeZone(0, 249);
+    board->ResizeZone(1, 250);
+    Require(board->GetZoneSizeLimit(2) == 1, "C2 remaining one LED at total 499");
+    board->ResizeZone(2, 2);
+    Require(board->GetZoneLEDsCount(2) == 0, "C2 total 501 rejected");
+    board->ResizeZone(2, 1);
+    board->ResizeZone(0, -1);
+    board->ResizeZone(-1, 10);
+    board->ConfigureZone(17, {});
+    Require(board->GetZoneLEDsCount(0) == 249 && board->GetLEDCount() == 500, "C2 total 500 and invalid requests");
+    board->SetAllZoneColors(1, ToRGBColor(0, 1, 0));
+    board->ResizeZone(0, 200);
+    Require(board->GetColor(board->GetZoneStartIndex(1)) == ToRGBColor(0, 1, 0), "C1 preserve other zone colors after its offset shifts");
+    board->ResizeZone(2, 0);
+    Require(board->GetZoneFlags(2) & ZONE_FLAG_MANUALLY_CONFIGURED_SIZE, "C1 explicit zero remains configured");
+
+    ResourceManager* manager = ResourceManager::get();
+    ProfileManager* profiles = manager->GetProfileManager();
+    manager->GetRGBControllers().push_back(board.get());
+    bool saved = profiles->SaveConfiguration();
+    manager->GetRGBControllers().pop_back();
+    Require(saved, "C1 save Configuration.json");
+
+    std::unique_ptr<RGBController_AuraMainboard> recreated = MakeBoard(false);
+    recreated->ResizeZone(2, 500);
+    Require(profiles->LoadControllerConfiguration(recreated.get()), "C1 reload saved configuration");
+    Require(recreated->GetZoneLEDsCount(0) == 200 && recreated->GetZoneLEDsCount(1) == 250
+            && recreated->GetZoneLEDsCount(2) == 0
+            && (recreated->GetZoneFlags(2) & ZONE_FLAG_MANUALLY_CONFIGURED_SIZE), "C2 apply reductions before growth");
+
+    std::vector<RGBController*> invalid_configuration = profiles->GetControllerListFromSavedConfiguration();
+    Require(invalid_configuration.size() == 1, "C2 load one configuration snapshot");
+    invalid_configuration.front()->ResizeZone(0, 499);
+    bool invalid_loaded = profiles->LoadControllerFromListWithOptions(invalid_configuration, recreated.get(), true, false);
+    for(RGBController* snapshot : invalid_configuration)
+    {
+        delete snapshot;
+    }
+    Require(!invalid_loaded && recreated->GetZoneLEDsCount(0) == 200 && recreated->GetZoneLEDsCount(1) == 250,
+            "C2 oversized saved configuration rejected without partial changes");
+
+    std::unique_ptr<RGBController_AuraMainboard> other = MakeBoard(false, false);
+    other->ResizeZone(0, 400);
+    other->ResizeZone(1, 400);
+    Require(other->GetLEDCount() == 800, "X1 shared limit applies to the B660-F only");
+
+    board->ResizeZone(0, 20);
+    board->ResizeZone(1, 21);
+    board->ResizeZone(2, 1);
+    board->SetActiveMode(FindMode(*board, "Direct"));
+    board->SetAllZoneColors(0, ToRGBColor(10, 0, 0));
+    board->SetAllZoneColors(1, ToRGBColor(0, 20, 0));
+    board->SetAllZoneColors(2, ToRGBColor(0, 0, 30));
+    board->WaitForDeviceUpdate();
+
+    {
+        std::lock_guard<std::mutex> lock(report_mutex);
+        direct_reports.clear();
+    }
+
+    board->UpdateLEDs();
+    board->WaitForDeviceUpdate();
+
+    {
+        std::lock_guard<std::mutex> lock(report_mutex);
+        Require(direct_reports.size() == 4, "R1 packet count for 20, 21 and 1 LEDs");
+        Require(direct_reports[0][2] == 0x80 && direct_reports[0][4] == 20 && direct_reports[0][5] == 10,
+                "R1 first zone color and final packet");
+        Require(direct_reports[1][2] == 1 && direct_reports[1][6] == 20
+                && direct_reports[2][2] == 0x81 && direct_reports[2][3] == 20 && direct_reports[2][4] == 1,
+                "R1 second zone split and application at LED 20");
+        Require(direct_reports[3][2] == 0x82 && direct_reports[3][7] == 30, "R1 third zone is independent");
+    }
+
+    board->ResizeZone(1, 0);
+    board->ResizeZone(2, 0);
+
+    for(int count : {0, 1, 20, 21, 255, 256, 257, 261, 500})
+    {
+        board->ResizeZone(0, count);
+        {
+            std::lock_guard<std::mutex> lock(report_mutex);
+            direct_reports.clear();
+        }
+
+        board->UpdateLEDs();
+        board->WaitForDeviceUpdate();
+
+        std::lock_guard<std::mutex> lock(report_mutex);
+        unsigned int expected_reports = (count + LEDS_PER_PACKET - 1) / LEDS_PER_PACKET;
+        Require(direct_reports.size() == expected_reports, "R1 expected packet count at transfer boundaries");
+
+        for(unsigned int idx = 0; idx < expected_reports; idx++)
+        {
+            unsigned int start = idx * LEDS_PER_PACKET;
+            unsigned int packet_leds = std::min((unsigned int)count - start, (unsigned int)LEDS_PER_PACKET);
+            unsigned int flags = idx + 1 == expected_reports ? AURA_DIRECT_CMD_APPLY : 0;
+            if(start >= 256)
+            {
+                flags |= AURA_DIRECT_CMD_8BIT_OVERFLOW;
+            }
+
+            Require(direct_reports[idx][2] == flags && direct_reports[idx][3] == (start % 256)
+                    && direct_reports[idx][4] == packet_leds, "R1 offset, size and flags encoded correctly");
+        }
+    }
+
+    for(unsigned int protocol : {5U, (unsigned int)OPENRGB_SDK_PROTOCOL_VERSION})
+    {
+        std::vector<unsigned char> data(RGBController::GetDeviceDescriptionSize(board.get(), protocol));
+        Require(RGBController::GetDeviceDescriptionData(data.data(), board.get(), protocol) == data.data() + data.size(),
+                "X1 SDK device description fits buffer");
+        RGBController_Dummy snapshot;
+        Require(RGBController::SetDeviceDescription(data.data(), data.size(), &snapshot, protocol)
+                && snapshot.GetZoneCount() == 3 && snapshot.GetZoneLEDsCount(0) == 500,
+                "X1 SDK protocols 5/6 serialize resized topology");
+    }
+
+}
+
+class ConfigurableTestDevice : public RGBController_Dummy
+{
+public:
+    ConfigurableTestDevice()
+    {
+        name = "Configurable test device";
+        flags = CONTROLLER_FLAG_MANUALLY_CONFIGURABLE_NAME;
+
+        mode direct = {};
+        direct.name = "Direct";
+        direct.color_mode = MODE_COLORS_PER_LED;
+        direct.flags = MODE_FLAG_HAS_PER_LED_COLOR;
+        modes.push_back(direct);
+
+        mode off = {};
+        off.name = "Off";
+        off.color_mode = MODE_COLORS_NONE;
+        modes.push_back(off);
+    }
+};
+
+static void TestZoneEditor()
+{
+    std::unique_ptr<RGBController_AuraMainboard> board = MakeBoard(true);
+    std::unique_ptr<OpenRGBDevicePage> page = std::make_unique<OpenRGBDevicePage>(board.get());
+    QComboBox* mode = page->findChild<QComboBox*>("ModeBox");
+    QComboBox* zone = page->findChild<QComboBox*>("ZoneBox");
+    QPushButton* edit = page->findChild<QPushButton*>("EditButton");
+    Require(mode && zone && edit, "Q1 page widgets are available");
+
+    zone->setCurrentIndex(1);
+    Require(!edit->isEnabled(), "Q1 fixed zone is not editable");
+    QMetaObject::invokeMethod(page.get(), "on_EditButton_clicked", Qt::DirectConnection);
+    Require(!page->findChild<OpenRGBZoneEditorDialog*>(), "Q1 direct invocation refuses fixed zone");
+
+    for(const char* mode_name : {"Direct", "Static", "Off", "Direct"})
+    {
+        zone->setCurrentIndex(0);
+        mode->setCurrentIndex(mode->findText(mode_name));
+        FlushEvents();
+        zone->setCurrentIndex(2);
+        Require(mode->currentText() == mode_name, "Q1 selected zone displays the current global mode");
+        Require(edit->isEnabled(), "Q1 configurable empty zone is editable in each mode");
+        edit->click();
+        OpenRGBZoneEditorDialog* dialog = page->findChild<OpenRGBZoneEditorDialog*>();
+        Require(dialog && dialog->isVisible() && !edit->isEnabled(), "Q2 one dialog for the selected zone");
+        Require(dialog->windowTitle().contains("Header 1"), "Q2 editor opens intended zone");
+        dialog->reject();
+        FlushEvents();
+    }
+
+    zone->setCurrentIndex(3);
+    edit->click();
+    OpenRGBZoneEditorDialog* dialog = page->findChild<OpenRGBZoneEditorDialog*>();
+    Require(dialog && dialog->windowTitle().contains("Header 2"), "Q1 selecting another zone opens its editor");
+    dialog->findChild<QSpinBox*>("SpinBoxZoneSize")->setValue(12);
+    dialog->accept();
+    FlushEvents();
+    Require(board->GetZoneLEDsCount(2) == 12 && zone->currentIndex() == 3, "Q2 acceptance updates sizes and keeps selection");
+
+    segment test_segment = {};
+    test_segment.name = "Phase 2 segment";
+    test_segment.leds_count = 1;
+    test_segment.type = ZONE_TYPE_LINEAR;
+    board->AddSegment(2, test_segment);
+    FlushEvents();
+    int segment_index = zone->findText("    Phase 2 segment");
+    Require(segment_index >= 0, "Q2 new segment appears in zone selection");
+    zone->setCurrentIndex(segment_index);
+    Require(!edit->isEnabled(), "Q1 segment must be edited through its zone");
+    zone->setCurrentIndex(3);
+
+    ProfileManager* profiles = ResourceManager::get()->GetProfileManager();
+    board->SetActiveMode(FindMode(*board, "Static"));
+    Require(profiles->SaveProfileCustom("phase2", {board.get()}, 0, false, {}), "Q1 save static profile");
+    std::vector<RGBController*> loaded = profiles->GetControllerListFromProfileName("phase2");
+    board->SetActiveMode(FindMode(*board, "Direct"));
+    Require(profiles->LoadControllerFromListWithOptions(loaded, board.get(), false, true), "Q1 load profile mode");
+    for(RGBController* snapshot : loaded)
+    {
+        delete snapshot;
+    }
+    FlushEvents();
+    Require(mode->currentText() == "Static" && edit->isEnabled(), "Q1 loaded hardware mode updates editor eligibility");
+
+    edit->click();
+    QPointer<OpenRGBZoneEditorDialog> old_dialog = page->findChild<OpenRGBZoneEditorDialog*>();
+    Require(old_dialog, "Q3 editor is open before topology change");
+    board->ResizeZone(1, 1);
+    FlushEvents();
+    Require(!old_dialog, "Q3 editor closes when topology is changed externally");
+
+    edit->click();
+    old_dialog = page->findChild<OpenRGBZoneEditorDialog*>();
+    Require(old_dialog, "Q3 editor is open before device removal");
+    page.reset();
+    board.reset();
+    FlushEvents();
+    Require(!old_dialog, "Q3 deleting device page destroys editor before controller");
+
+    board = MakeBoard(true);
+    page = std::make_unique<OpenRGBDevicePage>(board.get());
+    zone = page->findChild<QComboBox*>("ZoneBox");
+    edit = page->findChild<QPushButton*>("EditButton");
+    zone->setCurrentIndex(4);
+    edit->click();
+    Require(page->findChild<OpenRGBZoneEditorDialog*>(), "Q3 rebuilt device page has working editor");
+
+    RGBController_Dummy other;
+    OpenRGBDevicePage other_page(&other);
+    Require(!other_page.findChild<QPushButton*>("EditButton")->isEnabled(), "X1 other device with no capabilities stays disabled");
+
+    ConfigurableTestDevice configurable;
+    std::unique_ptr<OpenRGBDevicePage> configurable_page = std::make_unique<OpenRGBDevicePage>(&configurable);
+    QPushButton* device_edit = configurable_page->findChild<QPushButton*>("EditButton");
+    QComboBox* device_mode = configurable_page->findChild<QComboBox*>("ModeBox");
+    Require(device_edit->isEnabled() && device_edit->text() == "Edit Device", "Q1 whole device can be edited in Direct");
+    device_mode->setCurrentIndex(1);
+    Require(!device_edit->isEnabled(), "Q1 whole-device mode restriction remains active");
+    device_mode->setCurrentIndex(0);
+    device_edit->click();
+    QPointer<OpenRGBDeviceEditorDialog> device_dialog = configurable_page->findChild<OpenRGBDeviceEditorDialog*>();
+    Require(device_dialog, "Q3 device editor opened");
+    configurable_page.reset();
+    Require(!device_dialog, "Q3 device editor closes on removal");
+}
+
+int main(int argc, char** argv)
+{
+    QTemporaryDir directory;
+    if(!directory.isValid())
+    {
+        return(1);
+    }
+
+#ifdef _WIN32
+    if(_wputenv_s(L"APPDATA", directory.path().toStdWString().c_str()) != 0)
+    {
+        return(1);
+    }
+#else
+    qputenv("XDG_CONFIG_HOME", directory.path().toUtf8());
+#endif
+    QApplication app(argc, argv);
+    int status = 0;
+
+    try
+    {
+        TestHIDInitialization();
+        std::puts("PASS D1/D2 Aura HID initialization and mapping");
+        TestSizesAndPersistence();
+        std::puts("PASS C1/C2/R1 zone sizes, persistence and Direct reports");
+        TestZoneEditor();
+        std::puts("PASS Q1/Q2/Q3/X1 zone editors and device changes");
+        Require(opened == closed, "All simulation handles have been closed");
+    }
+    catch(const std::exception& error)
+    {
+        std::fprintf(stderr, "FAIL %s\n", error.what());
+        status = 1;
+    }
+
+    delete ResourceManager::get();
+    return(status);
+}
