@@ -37,3 +37,18 @@ Observer d'abord l'ouverture de l'interface sans scan. Fermer cette instance ava
 | X1, régression ciblée | Si disponible, utiliser un autre contrôleur connu, dont une zone fixe ou un modèle avec des modes par zone. Tester les mêmes transitions d'interface, le CLI `--list-devices` et un aller-retour avec un client SDK local. Vérifier la liste de périphériques, le mode actif et la sauvegarde du profil. |
 
 Répéter H1 et H2 après un démarrage à froid et une sortie de veille. Pour tout échec, conserver le scénario exact, le temps écoulé, l'attendu et l'observé, ainsi que l'extrait du journal couvrant la détection et le clic. Utiliser le firmware en place et les modes exposés par le pilote.
+
+## Affichage des LED — phase 2.1
+
+Exécuter ces cas après validation du transfert. Utiliser uniquement des tailles compatibles avec les petits rubans préparés. Le bouton principal s’appelle « Toggle LED View » en anglais et « Afficher les LEDs » en français.
+
+| Cas | Procédure et résultat attendu |
+| --- | --- |
+| L1 | Avec le réglage par défaut désactivé et des LED configurées, ouvrir la page en Direct et cliquer une première fois. Masquer, afficher, enchaîner des clics rapides puis changer de zone dans les deux états. Le bouton est coché lorsque les carrés sont affichés. |
+| L2 | Depuis une configuration isolée, tester un périphérique vide si disponible. Sur la B660-F, parcourir une zone vide lorsque d’autres sont peuplées. Ouvrir « Edit Zone », passer une zone de zéro à la taille réelle, la réduire et la rétablir. Redimensionner la fenêtre. La liste de zones et les couleurs affichées suivent les modifications. |
+| L3 | Enchaîner Direct, Static, Off et Direct. Charger un profil Static puis un profil Direct. En modes sans couleur par LED, le bouton est indisponible et le cadre masqué. Le retour en Direct restaure une demande active et « Edit Zone » reste utilisable pour les zones configurables. Comparer les couleurs du cadre aux valeurs définies, puis aux rubans en Direct. |
+| L4 | Changer de périphérique, masquer la page du premier, basculer le bouton sur le second puis réafficher le premier. Relancer la détection pendant que la vue est active. La nouvelle page reprend la demande à la fin de la détection. Refaire après sortie de veille. |
+| L5 | Activer « Afficher les LEDs par défaut », relancer OpenRGB, puis répéter après désactivation. Vérifier le réglage avec un périphérique qui expose au moins une LED en Direct. |
+| L6 | Si un périphérique permet un segment matriciel, ajouter puis retirer un segment sans changer le nombre de LED. Vérifier le placement, la couleur et la sélection des carrés après les deux opérations. |
+
+Pour recueillir les événements, reprendre la commande de lancement avec scan et journalisation ci-dessus, puis filtrer les lignes contenant `[LED View]`. Relever la zone, le mode ou type de couleur, les valeurs `requested` et `open`, le nombre `LEDs` et, après modification de topologie, les valeurs `LED slots` et `positioned`. Fournir une capture du bouton et du cadre lors d’un écart. Masquer les identifiants avant partage.

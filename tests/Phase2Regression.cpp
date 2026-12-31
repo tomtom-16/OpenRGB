@@ -19,20 +19,28 @@
 #include <stdexcept>
 #include <QApplication>
 #include <QComboBox>
+#include <QImage>
 #include <QPointer>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QSpinBox>
+#include <QTabBar>
+#include <QTabWidget>
 #include <QTemporaryDir>
 #include "AsusAuraMainboardController.h"
 #include "DetectionManager.h"
+#include "DeviceView.h"
 #include "NetworkProtocol.h"
 #include "OpenRGBDeviceEditorDialog.h"
 #include "OpenRGBDevicePage.h"
+#include "OpenRGBDialog.h"
+#include "OpenRGBPluginContainer.h"
 #include "OpenRGBZoneEditorDialog.h"
 #include "ProfileManager.h"
 #include "ResourceManager.h"
 #include "RGBController_AsusAuraMainboard.h"
 #include "RGBController_Dummy.h"
+#include "TabLabel.h"
 
 #ifdef _MACOSX_X86_X64
 #include "macUSPCIOAccess.h"
@@ -572,6 +580,304 @@ static void TestZoneEditor()
     Require(!device_dialog, "Q3 device editor closes on removal");
 }
 
+static QRect RenderedColorBounds(DeviceView& view, QRgb color)
+{
+    QImage image = view.grab().toImage().convertToFormat(QImage::Format_RGB32);
+    QRect bounds;
+    for(int y = 0; y < image.height(); y++)
+    {
+        const QRgb* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+        for(int x = 0; x < image.width(); x++)
+        {
+            if(row[x] == color)
+            {
+                bounds = bounds.united(QRect(x, y, 1, 1));
+            }
+        }
+    }
+    return(bounds);
+}
+
+static bool RendersColor(DeviceView& view, QRgb color)
+{
+    return !RenderedColorBounds(view, color).isEmpty();
+}
+
+class LEDViewTestDevice : public RGBController_Dummy
+{
+public:
+    LEDViewTestDevice()
+    {
+        name = "LED view test device";
+
+        zone first_zone;
+        first_zone.name = "Test zone";
+        first_zone.type = ZONE_TYPE_SINGLE;
+        first_zone.leds_count = 1;
+        zones.push_back(first_zone);
+        leds.resize(1);
+        leds[0].name = "Test LED";
+        SetupColors();
+
+        mode selectable = {};
+        selectable.name = "Selectable color type";
+        selectable.flags = MODE_FLAG_HAS_PER_LED_COLOR | MODE_FLAG_HAS_MODE_SPECIFIC_COLOR;
+        selectable.color_mode = MODE_COLORS_PER_LED;
+        selectable.colors_min = 1;
+        selectable.colors_max = 1;
+        selectable.colors.resize(1);
+        modes.push_back(selectable);
+    }
+};
+
+static void TestLEDViewColorType()
+{
+    LEDViewTestDevice device;
+    OpenRGBDevicePage page(&device);
+    page.SetDeviceViewRequested(true);
+    page.show();
+    FlushEvents();
+
+    auto* view = page.findChild<DeviceView*>();
+    auto* mode_specific = page.findChild<QRadioButton*>("ModeSpecificCheck");
+    auto* per_led = page.findChild<QRadioButton*>("PerLEDCheck");
+    Require(view && view->isVisible() && mode_specific && per_led, "L3 mixed-capability mode starts with per-LED colors");
+
+    mode_specific->click();
+    FlushEvents();
+    Require(!view->isVisible(), "L3 enabling mode-specific colors hides a previously visible view");
+    page.SetDeviceViewRequested(false);
+    page.SetDeviceViewRequested(true);
+    Require(!view->isVisible(), "L3 a mode capability alone cannot open the view");
+
+    per_led->click();
+    FlushEvents();
+    Require(view->isVisible(), "L3 switching the color type back restores the requested view");
+}
+
+static void TestLEDViewMatrixSegment()
+{
+    auto board = MakeBoard(false);
+    board->ResizeZone(0, 20);
+    board->ResizeZone(2, 1);
+    board->SetColor(20, ToRGBColor(17, 137, 219));
+
+    OpenRGBDevicePage page(board.get());
+    page.SetDeviceViewRequested(true);
+    page.resize(900, 600);
+    page.show();
+    FlushEvents();
+
+    auto* view = page.findChild<DeviceView*>();
+    constexpr QRgb color = qRgb(17, 137, 219);
+    QRect before = RenderedColorBounds(*view, color);
+    Require(view->isVisible() && !before.isEmpty(), "L6 unsegmented last zone draws its LED");
+
+    segment matrix;
+    matrix.name = "Single matrix segment";
+    matrix.type = ZONE_TYPE_MATRIX;
+    matrix.leds_count = 1;
+    unsigned int map[] = {0};
+    matrix.matrix_map.Set(1, 1, map);
+    board->AddSegment(2, matrix);
+    FlushEvents();
+    QRect segmented = RenderedColorBounds(*view, color);
+    Require(!segmented.isEmpty() && std::abs(segmented.center().x() - before.center().x()) <= 2,
+            "L6 matrix segment in the last zone stays centered");
+
+    board->ClearSegments(2);
+    FlushEvents();
+    Require(RenderedColorBounds(*view, color) == before,
+            "L6 clearing segments rebuilds the original layout at the same LED count");
+}
+
+static void TestLEDView()
+{
+    ResourceManager* resources = ResourceManager::get();
+    SettingsManager* settings = resources->GetSettingsManager();
+    const json previous_settings = settings->GetSettings("UserInterface");
+    json ui_settings = previous_settings;
+    ui_settings["show_led_view"] = false;
+    ui_settings["run_zone_checks"] = false;
+    ui_settings["hide_empty_zones"] = true;
+    settings->SetSettings("UserInterface", ui_settings);
+
+    auto board = MakeBoard(false);
+    auto other = MakeBoard(true, false);
+    std::vector<RGBController*>& devices = resources->GetRGBControllers();
+    Require(devices.empty(), "L1 isolated device list");
+    devices = {board.get(), other.get()};
+
+    unsigned int failures = 0;
+    auto check = [&failures](bool condition, const char* message)
+    {
+        if(!condition)
+        {
+            std::fprintf(stderr, "LED view: %s\n", message);
+            failures++;
+        }
+    };
+
+    {
+        OpenRGBDialog window;
+        window.resize(980, 740);
+        window.show();
+        FlushEvents();
+        auto* tabs = window.findChild<QTabWidget*>("DevicesTabBar");
+        auto* toggle = window.findChild<QPushButton*>("ButtonToggleDeviceView");
+        Require(tabs && toggle && tabs->count() == 2, "L1 main window and simulator tabs");
+        auto* page = qobject_cast<OpenRGBDevicePage*>(tabs->widget(0));
+        auto* other_page = qobject_cast<OpenRGBDevicePage*>(tabs->widget(1));
+        Require(page && other_page && page->GetController() == board.get(), "L1 selected simulator page");
+        auto* zone = page->findChild<QComboBox*>("ZoneBox");
+        auto* mode = page->findChild<QComboBox*>("ModeBox");
+        auto* edit = page->findChild<QPushButton*>("EditButton");
+        auto* view = page->findChild<DeviceView*>("DeviceViewBox");
+        Require(zone && mode && edit && view, "L1 LED view controls");
+        auto expect = [&](bool visible, const char* message, bool available = true)
+        {
+            FlushEvents();
+            check(view->isVisible() == visible && toggle->isChecked() == visible
+                  && toggle->isEnabled() == available, message);
+        };
+
+        expect(false, "L2 zero LEDs disables the toggle", false);
+        zone->setCurrentIndex(1);
+        expect(false, "L2 selecting an empty zone leaves the canvas hidden", false);
+        edit->click();
+        auto* editor = page->findChild<OpenRGBZoneEditorDialog*>();
+        Require(editor && editor->isVisible(), "L2 zero LED zone still opens its editor");
+        editor->findChild<QSpinBox*>("SpinBoxZoneSize")->setValue(3);
+        editor->accept();
+        expect(false, "L2 first resize enables the toggle");
+        constexpr QRgb first_color = qRgb(17, 137, 219);
+        constexpr QRgb second_color = qRgb(219, 86, 17);
+        board->SetAllColors(ToRGBColor(17, 137, 219));
+        toggle->click();
+        expect(true, "L1 first click opens the view and checks the toggle");
+        check(RendersColor(*view, first_color), "L1 first render uses controller colors");
+
+        zone->setCurrentIndex(2);
+        expect(true, "L1 selecting an empty zone keeps the populated device visible");
+        toggle->click();
+        expect(false, "L1 second click hides the view");
+        zone->setCurrentIndex(1);
+        expect(false, "L1 zone changes preserve a hidden view");
+        for(int click = 0; click < 7; click++)
+        {
+            toggle->click();
+        }
+        expect(true, "L1 rapid clicks preserve toggle parity");
+
+        for(const char* mode_name : {"Static", "Off", "Direct"})
+        {
+            zone->setCurrentIndex(0);
+            mode->setCurrentIndex(mode->findText(mode_name));
+            const bool direct = QString(mode_name) == "Direct";
+            expect(direct, "L3 hardware modes suspend display and Direct restores it", direct);
+            zone->setCurrentIndex(1);
+            check(edit->isEnabled(), "L3 Edit Zone stays enabled in all three modes");
+        }
+
+        board->ResizeZone(0, 0);
+        expect(false, "L2 resizing the last populated zone to zero hides the canvas", false);
+        board->ResizeZone(0, 24);
+        board->SetAllColors(ToRGBColor(219, 86, 17));
+        board->UpdateLEDs();
+        expect(true, "L2 resizing back restores the requested canvas");
+        window.resize(640, 520);
+        FlushEvents();
+        check(view->width() > 0 && view->height() > 0 && RendersColor(*view, second_color),
+              "L2 resized window renders the rebuilt view in the updated color");
+
+        ProfileManager* profiles = resources->GetProfileManager();
+        board->SetActiveMode(FindMode(*board, "Static"));
+        Require(profiles->SaveProfileCustom("led-view-static", {board.get()}, 0, false, {}), "L3 save Static profile");
+        std::vector<RGBController*> snapshots = profiles->GetControllerListFromProfileName("led-view-static");
+        board->SetActiveMode(FindMode(*board, "Direct"));
+        bool loaded = profiles->LoadControllerFromListWithOptions(snapshots, board.get(), false, true);
+        for(RGBController* snapshot : snapshots)
+        {
+            delete snapshot;
+        }
+        Require(loaded, "L3 apply Static profile");
+        expect(false, "L3 Static profile hides the canvas", false);
+        mode->setCurrentIndex(mode->findText("Direct"));
+        expect(true, "L3 Direct restores the view after profile load");
+
+        tabs->setCurrentWidget(other_page);
+        FlushEvents();
+        check(other_page->findChild<DeviceView*>()->isVisible(), "L4 requested view follows device changes");
+
+        auto* plugin_page = new OpenRGBPluginContainer(new QWidget, &window);
+        int plugin_index = tabs->addTab(plugin_page, "");
+        tabs->tabBar()->setTabButton(plugin_index, QTabBar::LeftSide, new TabLabel(0, (char*)"Test plugin", (char*)"OpenRGBDialog", false));
+        tabs->setCurrentWidget(plugin_page);
+        FlushEvents();
+        check(!toggle->isEnabled() && !toggle->isChecked(), "L4 plugin tab has no LED controls");
+        tabs->setCurrentWidget(other_page);
+
+        board->SetHidden(true);
+        FlushEvents();
+        toggle->click();
+        board->SetHidden(false);
+        FlushEvents();
+        tabs->setCurrentWidget(page);
+        expect(false, "L4 reopened page honors a toggle changed while its tab was closed");
+        tabs->setCurrentWidget(other_page);
+        toggle->click();
+        tabs->setCurrentWidget(page);
+        expect(true, "L4 returning to the first device restores the active view");
+
+        QPointer<OpenRGBDevicePage> old_page = page;
+        resources->SignalResourceManagerUpdate(RESOURCEMANAGER_UPDATE_REASON_DETECTION_STARTED);
+        FlushEvents();
+        check(!view->isVisible() && !toggle->isVisible(), "L4 scan start suspends the view");
+        devices.clear();
+        resources->SignalResourceManagerUpdate(RESOURCEMANAGER_UPDATE_REASON_DEVICE_LIST_UPDATED);
+        Require(!old_page && tabs->count() == 1 && tabs->widget(0) == plugin_page,
+                "L4 list removal destroys old device pages around the retained plugin tab");
+        board.reset();
+        board = MakeBoard(true);
+        devices = {board.get(), other.get()};
+        resources->SignalResourceManagerUpdate(RESOURCEMANAGER_UPDATE_REASON_DEVICE_LIST_UPDATED);
+        page = qobject_cast<OpenRGBDevicePage*>(tabs->widget(0));
+        Require(page && page->GetController() == board.get(), "L4 new controller has a new page");
+        tabs->setCurrentWidget(page);
+        view = page->findChild<DeviceView*>();
+        check(!view->isVisible(), "L4 new pages keep rendering suspended until scan completion");
+        resources->SignalResourceManagerUpdate(RESOURCEMANAGER_UPDATE_REASON_DETECTION_COMPLETE);
+        expect(true, "L4 scan completion restores display on a new page");
+    }
+
+    for(bool show : {false, true})
+    {
+        ui_settings["show_led_view"] = show;
+        settings->SetSettings("UserInterface", ui_settings);
+        settings->SaveSettings();
+        settings->LoadSettings(resources->GetConfigurationDirectory() / "OpenRGB.json");
+        OpenRGBDialog window;
+        window.show();
+        FlushEvents();
+        auto* tabs = window.findChild<QTabWidget*>("DevicesTabBar");
+        auto* view = tabs->currentWidget()->findChild<DeviceView*>();
+        auto* toggle = window.findChild<QPushButton*>("ButtonToggleDeviceView");
+        check(view && view->isVisible() == show && toggle->isChecked() == show,
+              "L5 window restart applies the saved default");
+        if(show)
+        {
+            toggle->click();
+            settings->SetSettings("UserInterface", ui_settings);
+            FlushEvents();
+            check(!view->isVisible() && !toggle->isChecked(),
+                  "L5 unrelated settings refresh preserves the manual toggle");
+        }
+    }
+    devices.clear();
+    settings->SetSettings("UserInterface", previous_settings.is_object() ? previous_settings : json::object());
+    Require(failures == 0, "L1–L5 LED view widget state or rendering");
+}
+
 int main(int argc, char** argv)
 {
     QTemporaryDir directory;
@@ -592,6 +898,12 @@ int main(int argc, char** argv)
         std::puts("PASS C1/C2/R1 zone sizes, persistence and Direct reports");
         TestZoneEditor();
         std::puts("PASS Q1/Q2/Q3/X1 zone editors and device changes");
+        TestLEDView();
+        std::puts("PASS L1-L5 LED view state, drawing and lifecycle");
+        TestLEDViewColorType();
+        std::puts("PASS L3 color type changes on a generic controller");
+        TestLEDViewMatrixSegment();
+        std::puts("PASS L6 matrix segment geometry");
         Require(opened == closed, "All simulation handles have been closed");
     }
     catch(const std::exception& error)

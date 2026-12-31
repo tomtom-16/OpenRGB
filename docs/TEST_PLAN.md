@@ -40,3 +40,16 @@ Le test Linux utilise une chaîne C++17/qmake et Qt Widgets, libusb, HIDAPI et m
 ## Exécution du banc de phase 2
 
 Depuis un répertoire de build distinct, utiliser le kit qmake du projet avec `CONFIG+=phase2_regression`. Le binaire de test remplace le point d'entrée normal et utilise un backend HID en mémoire. Sur macOS, son chemin est `OpenRGBPhase2Tests.app/Contents/MacOS/OpenRGBPhase2Tests`. Le runner configure un dossier temporaire et expose des erreurs HID, trois zones ARGB, une zone fixe facultative et les vrais modes et widgets Qt. Le [rapport](PHASE_2_REPORT.md) détaille les cas exécutés et les limites de cette couverture. La [procédure Windows](WINDOWS_VALIDATION.md) couvre les essais H1 et H2 avec une carte et des rubans.
+
+## Phase 2.1 — Vue graphique des LED
+
+Les cas L1 à L6 s’ajoutent au runner de phase 2. Ils utilisent les widgets de production et la cible qmake existante. Les contrôles portent sur la visibilité Qt, l’activation et l’état coché du bouton, la présence de pixels de couleur attendue et la destruction observable des anciennes pages. [Banc](../tests/Phase2Regression.cpp), [résultats](PHASE_2_1_REPORT.md).
+
+| ID | Montage et scénario | Critère |
+| --- | --- | --- |
+| L1 | Démarrage avec la vue désactivée par défaut, premier clic avec des LED disponibles, affichage et masquage successifs, clics rapides sans traiter les peintures entre chaque clic, changement de zone cadre visible puis masqué. | La vue et l’état coché suivent le clic. La sélection conserve la demande et les premiers pixels reflètent la couleur du contrôleur. |
+| L2 | Contrôleur sans LED, « Edit Zone » de zéro à trois LED, retour à zéro puis augmentation, redimensionnement de la fenêtre et mise à jour des couleurs. | Le bouton est indisponible à zéro LED sur tout le périphérique, l’éditeur reste utilisable et la demande déjà active est restaurée au retour des LED. Le dessin occupe une surface valide et affiche la nouvelle couleur. |
+| L3 | Direct, Static, Off, retour Direct, puis chargement d’un profil Static. Variante générique avec un mode qui propose deux types de couleur. | La vue cesse d’être éligible en mode matériel et avec la couleur spécifique. Le retour à la couleur par LED restaure la demande. « Edit Zone » reste utilisable dans chaque mode Aura. |
+| L4 | Deux périphériques, onglet de plugin factice, masquage et réouverture d’une page, changement de demande sur l’autre page, notifications de début de scan, retrait de la liste, remplacement de contrôleur puis fin du scan. | Le bouton reflète la page active. L’onglet de plugin reste présent et les anciennes pages sont détruites. Une page créée pendant le scan attend sa fin pour afficher les LED. |
+| L5 | Écrire puis relire les deux valeurs de `show_led_view` dans le fichier de réglages temporaire. Recréer la fenêtre et déclencher ensuite une notification de réglages après un masquage manuel. | Le nouveau démarrage de la fenêtre applique le réglage par défaut. Une notification sans changement de ce réglage préserve le choix manuel de la session. |
+| L6 | Ajouter un segment matriciel dans la dernière zone d’un périphérique, puis retirer le segment en conservant le nombre total de LED. | Le pixel de contrôle reste centré dans le segment et le dessin retrouve ses coordonnées initiales après son retrait. |

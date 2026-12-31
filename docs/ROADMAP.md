@@ -29,3 +29,7 @@ La première livraison doit fonctionner avec les commandes déjà implémentées
 ## Point d'arrêt de la phase 2
 
 Les correctifs d'initialisation, d'édition et de taille ainsi que le banc sans matériel sont documentés dans le [rapport de phase 2](PHASE_2_REPORT.md). La [qualification Windows](WINDOWS_VALIDATION.md) reste à exécuter. La phase 3 est soumise à une nouvelle validation du propriétaire. La conception du moteur d'effets pourra s'appuyer sur l'interface Direct déjà utilisée par les contrôleurs compatibles, avec qualification matérielle par périphérique.
+
+## Phase 2.1 — Affichage des LED
+
+La compilation multiplateforme et GitHub Actions sont suspendues. Le développement se poursuit sur macOS avec le banc simulé. Le transfert vers le PC Windows 11 attend la validation du propriétaire. La prochaine qualification prévoit la compilation native Windows et la campagne matérielle sur la B660-F. [Rapport de phase 2.1](PHASE_2_1_REPORT.md), [procédure Windows](WINDOWS_VALIDATION.md).
