@@ -42,7 +42,7 @@ public:
     explicit OpenRGBZoneEditorDialog(RGBController* edit_dev_ptr, unsigned int edit_zone_idx_val, QWidget *parent = nullptr);
     ~OpenRGBZoneEditorDialog();
 
-    int show();
+    void ApplyConfiguration();
     void OnSettingChanged(std::string key, nlohmann::json settings);
 
 private slots:

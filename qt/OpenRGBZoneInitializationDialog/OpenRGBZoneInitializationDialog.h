@@ -12,6 +12,8 @@
 #include <QWidget>
 #include "RGBController.h"
 
+class QDialog;
+
 namespace Ui
 {
     class OpenRGBZoneInitializationDialog;
@@ -22,7 +24,7 @@ class OpenRGBZoneInitializationDialog : public QWidget
     Q_OBJECT
 
 public:
-    static void RunChecks(QWidget *parent);
+    static QDialog* CreateForUnconfiguredZones(QWidget *parent);
 
     explicit OpenRGBZoneInitializationDialog(QWidget*, const std::vector<std::tuple<RGBController*, unsigned int>>&);
     ~OpenRGBZoneInitializationDialog();

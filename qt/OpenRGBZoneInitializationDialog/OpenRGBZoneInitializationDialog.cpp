@@ -19,7 +19,7 @@
 #include <QFile>
 #include <QSpinBox>
 
-void OpenRGBZoneInitializationDialog::RunChecks(QWidget *parent)
+QDialog* OpenRGBZoneInitializationDialog::CreateForUnconfiguredZones(QWidget *parent)
 {
     /*---------------------------------------------------------*\
     | Determine if we should run (user setting)                 |
@@ -38,7 +38,7 @@ void OpenRGBZoneInitializationDialog::RunChecks(QWidget *parent)
             if(!should_run)
             {
                 LOG_DEBUG("[OpenRGBZoneInitializationDialog] Skipping zones sizes checks.");
-                return;
+                return(nullptr);
             }
         }
     }
@@ -93,8 +93,11 @@ void OpenRGBZoneInitializationDialog::RunChecks(QWidget *parent)
             dialog->reject();
         });
 
-        dialog->exec();
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        return(dialog);
     }
+
+    return(nullptr);
 }
 
 OpenRGBZoneInitializationDialog::OpenRGBZoneInitializationDialog(QWidget *parent,  const std::vector<std::tuple<RGBController*, unsigned int>>& unconfigured_zones) :

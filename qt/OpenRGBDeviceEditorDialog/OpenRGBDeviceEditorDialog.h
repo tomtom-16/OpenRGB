@@ -27,7 +27,7 @@ public:
     explicit OpenRGBDeviceEditorDialog(RGBController *dev, QWidget *parent = nullptr);
     ~OpenRGBDeviceEditorDialog();
 
-    int show();
+    void ApplyConfiguration();
     void OnSettingChanged(std::string key, nlohmann::json settings);
 
 private slots:

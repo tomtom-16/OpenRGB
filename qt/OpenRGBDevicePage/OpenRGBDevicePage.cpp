@@ -10,6 +10,7 @@
 #include <QTimer>
 
 #include "OpenRGBDevicePage.h"
+#include "LogManager.h"
 #include "OpenRGBDeviceEditorDialog.h"
 #include "OpenRGBZoneEditorDialog.h"
 #include "ProfileManager.h"
@@ -444,8 +445,71 @@ void OpenRGBDevicePage::UpdateDevice()
     UpdateMode();
 }
 
+const char* OpenRGBDevicePage::GetEditRefusal(bool& entire_device, int& zone)
+{
+    int segment;
+    GetSelectedZone(&entire_device, &zone, &segment);
+
+    if(edit_dialog)
+    {
+        return("an editor is already open for this device");
+    }
+
+    if(entire_device)
+    {
+        if(!(device->GetFlags() & CONTROLLER_FLAGS_MANUALLY_CONFIGURABLE))
+        {
+            return("device has no manually configurable properties");
+        }
+
+        if(device->GetModeColorMode(device->GetActiveMode()) != MODE_COLORS_PER_LED)
+        {
+            return("device editing requires a per-LED mode");
+        }
+    }
+    else
+    {
+        if(zone < 0)
+        {
+            return("no valid zone is selected");
+        }
+
+        if(segment >= 0)
+        {
+            return("a segment is selected; edit its parent zone");
+        }
+
+        if(!(device->GetZoneFlags(zone) & ZONE_FLAGS_MANUALLY_CONFIGURABLE))
+        {
+            return("zone has no manually configurable properties");
+        }
+    }
+
+    return(nullptr);
+}
+
+void OpenRGBDevicePage::UpdateEditButton()
+{
+    bool entire_device;
+    int zone;
+    const char* reason = GetEditRefusal(entire_device, zone);
+
+    ui->EditButton->setText(entire_device ? tr("Edit Device") : tr("Edit Zone"));
+    ui->EditButton->setEnabled(reason == nullptr);
+
+    if(reason && reason != edit_disabled_reason)
+    {
+        LOG_DEBUG("[DevicePage] %s: Edit disabled (zone=%d, mode=%d): %s",
+                  device->GetName().c_str(), zone, device->GetActiveMode(), reason);
+    }
+
+    edit_disabled_reason = reason;
+}
+
 void OpenRGBDevicePage::UpdateLEDList()
 {
+    UpdateEditButton();
+
     /*-----------------------------------------------------*\
     | Determine the selected mode                           |
     \*-----------------------------------------------------*/
@@ -572,22 +636,6 @@ void OpenRGBDevicePage::UpdateLEDList()
                     ui->LEDBox->addItem(device->GetLEDDisplayName((unsigned int)i).c_str());
                 }
 
-                /*-----------------------------------------*\
-                | Enable editing if controller has any      |
-                | MANUALLY_CONFIGURABLE flag                |
-                \*-----------------------------------------*/
-                bool is_editable = false;
-
-                controller_flags flags = device->GetFlags();
-
-                if((flags & CONTROLLER_FLAGS_MANUALLY_CONFIGURABLE) > 0)
-                {
-                    is_editable = true;
-                }
-
-                ui->EditButton->setEnabled(is_editable);
-                ui->EditButton->setText(tr("Edit Device"));
-
                 if(!ui->ZoneBox->signalsBlocked())
                 {
                     ui->DeviceViewBox->blockSignals(true);
@@ -628,22 +676,6 @@ void OpenRGBDevicePage::UpdateLEDList()
                     ui->LEDBox->addItem(device->GetLEDName(device->GetZoneStartIndex(selected_zone) + (unsigned int)led_idx).c_str());
                 }
 
-                /*-----------------------------------------*\
-                | Enable editing if zone has any            |
-                | MANUALLY_CONFIGURABLE flag                |
-                \*-----------------------------------------*/
-                bool zone_is_editable = false;
-
-                zone_flags flags = device->GetZoneFlags(selected_zone);
-
-                if((flags & ZONE_FLAGS_MANUALLY_CONFIGURABLE) > 0)
-                {
-                    zone_is_editable = true;
-                }
-
-                ui->EditButton->setEnabled(zone_is_editable);
-                ui->EditButton->setText(tr("Edit Zone"));
-
                 if(!ui->ZoneBox->signalsBlocked())
                 {
                     ui->DeviceViewBox->blockSignals(true);
@@ -681,12 +713,6 @@ void OpenRGBDevicePage::UpdateLEDList()
                 {
                     ui->LEDBox->addItem(device->GetLEDName(device->GetZoneStartIndex(selected_zone) + device->GetZoneSegmentStartIndex(selected_zone, selected_segment) + (unsigned int)led_idx).c_str());
                 }
-
-                /*-----------------------------------------*\
-                | Editing is not allowed when a segment is  |
-                | selected                                  |
-                \*-----------------------------------------*/
-                ui->EditButton->setEnabled(false);
 
                 if(!ui->ZoneBox->signalsBlocked())
                 {
@@ -1842,6 +1868,11 @@ void OpenRGBDevicePage::UpdateModeUi()
 
 void OpenRGBDevicePage::UpdateZoneList()
 {
+    bool entire_device;
+    int zone;
+    int segment;
+    GetSelectedZone(&entire_device, &zone, &segment);
+
     ui->ZoneBox->blockSignals(true);
     ui->ZoneBox->clear();
 
@@ -1855,22 +1886,24 @@ void OpenRGBDevicePage::UpdateZoneList()
 
     for(unsigned int zone_idx = 0; zone_idx < device->GetZoneCount(); zone_idx++)
     {
-        ui->ZoneBox->addItem(device->GetZoneDisplayName((unsigned int)zone_idx).c_str());
+        ui->ZoneBox->addItem(device->GetZoneDisplayName(zone_idx).c_str(), zone_idx);
 
         for(unsigned int segment_idx = 0; segment_idx < device->GetZoneSegmentCount(zone_idx); segment_idx++)
         {
             if(device->GetZoneSegmentFlags(zone_idx, segment_idx) & SEGMENT_FLAG_GROUP_MEMBER)
             {
-                ui->ZoneBox->addItem(("        " + device->GetZoneSegmentName(zone_idx, segment_idx)).c_str());
+                ui->ZoneBox->addItem(("        " + device->GetZoneSegmentName(zone_idx, segment_idx)).c_str(), zone_idx);
             }
             else
             {
-                ui->ZoneBox->addItem(("    " + device->GetZoneSegmentName(zone_idx, segment_idx)).c_str());
+                ui->ZoneBox->addItem(("    " + device->GetZoneSegmentName(zone_idx, segment_idx)).c_str(), zone_idx);
             }
+
+            ui->ZoneBox->setItemData(ui->ZoneBox->count() - 1, segment_idx, Qt::UserRole + 1);
         }
     }
 
-    ui->ZoneBox->setCurrentIndex(0);
+    SetSelectedZone(entire_device || zone < 0, zone, segment);
     ui->ZoneBox->blockSignals(false);
     ui->ApplyColorsButton->setEnabled(true);
 }
@@ -1960,60 +1993,29 @@ void OpenRGBDevicePage::GetSelectedMode(bool * selected_zone_mode, int * selecte
 
 void OpenRGBDevicePage::GetSelectedZone(bool * selected_all_zones, int * selected_zone, int * selected_segment)
 {
-    /*-----------------------------------------------------*\
-    | Get the current index of the zone box                 |
-    \*-----------------------------------------------------*/
-    int current_index       = 0;
-    int index               = ui->ZoneBox->currentIndex();
+    int index = ui->ZoneBox->currentIndex();
+    *selected_all_zones = index == 0;
+    *selected_zone = -1;
+    *selected_segment = -1;
 
-    /*-----------------------------------------------------*\
-    | Determine what is selected, either all zones, a zone, |
-    | or a segment                                          |
-    \*-----------------------------------------------------*/
-    *selected_all_zones     = false;
-    *selected_zone          = -1;
-    *selected_segment       = -1;
-
-    /*-----------------------------------------------------*\
-    | Handle condition where device has more than one zone, |
-    | which adds an "All Zones" entry to the Zone menu in   |
-    | the first index                                       |
-    \*-----------------------------------------------------*/
-    if(index == current_index)
+    if(index <= 0)
     {
-        *selected_all_zones = true;
+        return;
     }
-    else
+
+    int zone = ui->ZoneBox->itemData(index).toInt();
+    QVariant segment_data = ui->ZoneBox->itemData(index, Qt::UserRole + 1);
+
+    if(zone < 0 || (unsigned int)zone >= device->GetZoneCount()
+    || (segment_data.isValid() && (unsigned int)segment_data.toInt() >= device->GetZoneSegmentCount(zone)))
     {
-        current_index++;
+        return;
+    }
 
-        for(unsigned int zone_idx = 0; zone_idx < device->GetZoneCount(); zone_idx++)
-        {
-            if(index == (int)current_index)
-            {
-                *selected_zone = (int)zone_idx;
-                break;
-            }
-
-            current_index++;
-
-            for(unsigned int segment_idx = 0; segment_idx < device->GetZoneSegmentCount(zone_idx); segment_idx++)
-            {
-                if(index == (int)current_index)
-                {
-                    *selected_zone    = (int)zone_idx;
-                    *selected_segment = (int)segment_idx;
-                    break;
-                }
-
-                current_index++;
-            }
-
-            if(*selected_segment != -1)
-            {
-                break;
-            }
-        }
+    *selected_zone = zone;
+    if(segment_data.isValid())
+    {
+        *selected_segment = segment_data.toInt();
     }
 }
 
@@ -2142,12 +2144,12 @@ void OpenRGBDevicePage::UpdateInterface(unsigned int update_reason)
     case RGBCONTROLLER_UPDATE_REASON_CLEARSEGMENTS:
     case RGBCONTROLLER_UPDATE_REASON_CONFIGUREZONE:
     case RGBCONTROLLER_UPDATE_REASON_SETDEVICESPECIFICZONECONFIGURATION:
-        UpdateModeUi();
-        ui->DeviceViewBox->SetChanged();
-        ui->DeviceViewBox->repaint();
-        break;
-
     case RGBCONTROLLER_UPDATE_REASON_SETDEVICESPECIFICCONFIGURATION:
+        if(edit_dialog)
+        {
+            edit_dialog->reject();
+        }
+
         /*-------------------------------------------------*\
         | Device-specific configuration may change the      |
         | number and identity of zones. Rebuild all lists   |
@@ -2320,46 +2322,39 @@ void OpenRGBDevicePage::on_DirectionBox_currentIndexChanged(int /*index*/)
 
 void OpenRGBDevicePage::on_EditButton_clicked()
 {
-    /*-----------------------------------------------------*\
-    | Determine what is selected, either all zones, a zone, |
-    | or a segment                                          |
-    \*-----------------------------------------------------*/
-    bool            selected_all_zones;
-    int             selected_zone;
-    int             selected_segment;
+    bool entire_device;
+    int zone;
+    const char* reason = GetEditRefusal(entire_device, zone);
 
-    GetSelectedZone(&selected_all_zones, &selected_zone, &selected_segment);
-
-    switch(device->GetModeColorMode(device->GetActiveMode()))
+    if(reason)
     {
-        case MODE_COLORS_PER_LED:
-            {
-                /*-----------------------------------------*\
-                | If all zones or a segment are selected,   |
-                | the edit button should not be clickable.  |
-                | If somehow this did get clicked, ignore.  |
-                \*-----------------------------------------*/
-                if(selected_all_zones)
-                {
-                    OpenRGBDeviceEditorDialog dlg(device);
-                    dlg.show();
-                }
-                else
-                {
-                    OpenRGBZoneEditorDialog dlg(device, selected_zone);
-                    dlg.show();
-
-                    /*-----------------------------------------*\
-                    | Update Zone list and then reset the       |
-                    | current index                             |
-                    \*-----------------------------------------*/
-                    selected_zone = ui->ZoneBox->currentIndex();
-                    UpdateZoneList();
-                    ui->ZoneBox->setCurrentIndex(selected_zone);
-                }
-            }
-            break;
+        LOG_DEBUG("[DevicePage] %s: Edit request refused (zone=%d, mode=%d): %s",
+                  device->GetName().c_str(), zone, device->GetActiveMode(), reason);
+        return;
     }
+
+    if(entire_device)
+    {
+        OpenRGBDeviceEditorDialog* dialog = new OpenRGBDeviceEditorDialog(device, this);
+        connect(dialog, &QDialog::accepted, dialog, &OpenRGBDeviceEditorDialog::ApplyConfiguration);
+        edit_dialog = dialog;
+    }
+    else
+    {
+        OpenRGBZoneEditorDialog* dialog = new OpenRGBZoneEditorDialog(device, zone, this);
+        connect(dialog, &QDialog::accepted, dialog, &OpenRGBZoneEditorDialog::ApplyConfiguration);
+        edit_dialog = dialog;
+    }
+
+    connect(edit_dialog.data(), &QDialog::finished, this, [this](int)
+    {
+        edit_dialog->deleteLater();
+        edit_dialog.clear();
+        UpdateEditButton();
+    });
+
+    UpdateEditButton();
+    edit_dialog->open();
 }
 
 void OpenRGBDevicePage::on_GreenSpinBox_valueChanged(int green)
