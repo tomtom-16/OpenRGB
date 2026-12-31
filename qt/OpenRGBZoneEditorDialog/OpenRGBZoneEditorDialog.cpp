@@ -205,6 +205,8 @@ OpenRGBZoneEditorDialog::OpenRGBZoneEditorDialog(RGBController* edit_dev_ptr, un
         QSpacerItem*    spacer          = new QSpacerItem(0, 0, QSizePolicy::Minimum, QSizePolicy::Expanding);
         ui->ScrollAreaDeviceSpecificZoneConfigurationLayout->addItem(spacer);
     }
+
+    CheckSegmentsValidity();
 }
 
 OpenRGBZoneEditorDialog::~OpenRGBZoneEditorDialog()
@@ -612,19 +614,36 @@ void OpenRGBZoneEditorDialog::on_AddSegmentGroupButton_clicked()
     \*-----------------------------------------------------*/
     QString new_name = "Segment Group " + QString::number(ui->SegmentsTreeWidget->topLevelItemCount() + 1);
     AddSegmentGroupRow(new_name);
+    CheckSegmentsValidity();
+}
+
+void OpenRGBZoneEditorDialog::accept()
+{
+    if(SegmentsAreValid())
+    {
+        QDialog::accept();
+    }
 }
 
 void OpenRGBZoneEditorDialog::CheckSegmentsValidity()
 {
-    bool segments_valid = true;
-    unsigned int total_segment_leds = 0;
+    ui->RemoveSegmentButton->setEnabled((edit_zone.flags & ZONE_FLAG_MANUALLY_CONFIGURABLE_SEGMENTS)
+                                        && ui->SegmentsTreeWidget->topLevelItemCount() > 0);
+    auto* ok = ui->ButtonBox->button(QDialogButtonBox::Ok);
+    const bool segments_valid = SegmentsAreValid();
+    ok->setEnabled(segments_valid);
+    ok->setToolTip(segments_valid ? QString() : tr("Name each segment and assign positive lengths that add up to the zone size."));
+}
 
+bool OpenRGBZoneEditorDialog::SegmentsAreValid() const
+{
+    const unsigned int zone_size = ui->SpinBoxZoneSize->value();
+    unsigned int total_segment_leds = 0;
     QTreeWidgetItemIterator tree_iterator(ui->SegmentsTreeWidget);
 
-    if(!(*tree_iterator))
+    if(!*tree_iterator)
     {
-        ui->ButtonBox->setEnabled(segments_valid);
-        return;
+        return(true);
     }
 
     while(*tree_iterator)
@@ -642,46 +661,41 @@ void OpenRGBZoneEditorDialog::CheckSegmentsValidity()
             continue;
         }
 
-        unsigned int segment_leds = ((QLineEdit*)ui->SegmentsTreeWidget->itemWidget(item, 3))->text().toInt();
-
-        /*-------------------------------------------------*\
-        | Zero-length segment is not allowed                |
-        \*-------------------------------------------------*/
-        if(segment_leds == 0)
+        bool length_valid = false;
+        int segment_leds = ((QLineEdit*)ui->SegmentsTreeWidget->itemWidget(item, 3))->text().toInt(&length_valid);
+        if(!length_valid || segment_leds <= 0 || (unsigned int)segment_leds > zone_size - total_segment_leds
+        || ((QLineEdit*)ui->SegmentsTreeWidget->itemWidget(item, 0))->text().isEmpty())
         {
-            segments_valid = false;
+            return(false);
         }
 
         total_segment_leds += segment_leds;
-
-        /*-------------------------------------------------*\
-        | Empty name is not allowed                         |
-        \*-------------------------------------------------*/
-        if(((QLineEdit*)ui->SegmentsTreeWidget->itemWidget(item, 0))->text().isEmpty())
-        {
-            segments_valid = false;
-        }
-
         tree_iterator++;
     }
 
-    if(total_segment_leds != (unsigned int)ui->SpinBoxZoneSize->value())
-    {
-        segments_valid = false;
-    }
-
-    ui->ButtonBox->setEnabled(segments_valid);
+    return(total_segment_leds == zone_size);
 }
 
 void OpenRGBZoneEditorDialog::on_RemoveSegmentButton_clicked()
 {
+    if(!(edit_zone.flags & ZONE_FLAG_MANUALLY_CONFIGURABLE_SEGMENTS))
+    {
+        return;
+    }
+
+    QTreeWidgetItem* removed = ui->SegmentsTreeWidget->takeTopLevelItem(ui->SegmentsTreeWidget->topLevelItemCount() - 1);
+    if(!removed)
+    {
+        return;
+    }
+
+    delete removed;
+
     if((edit_zone.flags & ZONE_FLAG_MANUALLY_CONFIGURED_SEGMENTS) == 0)
     {
         edit_zone.flags |= ZONE_FLAG_MANUALLY_CONFIGURED_SEGMENTS;
         ui->GroupBoxSegments->setTitle("Segments Configuration (*)");
     }
-
-    ui->SegmentsTreeWidget->takeTopLevelItem(ui->SegmentsTreeWidget->topLevelItemCount() - 1);
 
     CheckSegmentsValidity();
 }
@@ -775,6 +789,7 @@ void OpenRGBZoneEditorDialog::on_ImportConfigurationButton_clicked()
                         edit_zone.flags |= ZONE_FLAG_MANUALLY_CONFIGURED_SEGMENTS;
                         ui->GroupBoxSegments->setTitle("Segments Configuration (*)");
                     }
+                    CheckSegmentsValidity();
                 }
             }
             catch(...)

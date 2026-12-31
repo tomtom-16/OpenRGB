@@ -19,6 +19,7 @@
 #include <stdexcept>
 #include <QApplication>
 #include <QComboBox>
+#include <QDialogButtonBox>
 #include <QImage>
 #include <QPointer>
 #include <QPushButton>
@@ -878,6 +879,50 @@ static void TestLEDView()
     Require(failures == 0, "L1–L5 LED view widget state or rendering");
 }
 
+static void TestSegmentRemoval()
+{
+    auto board = MakeBoard(false);
+    OpenRGBZoneEditorDialog editor(board.get(), 0);
+    auto* remove = editor.findChild<QPushButton*>("RemoveSegmentButton");
+    Require(remove && !remove->isEnabled(), "UI-001 Remove disabled for an empty list");
+    QMetaObject::invokeMethod(&editor, "on_RemoveSegmentButton_clicked");
+    editor.ApplyConfiguration();
+    Require(!(board->GetZoneFlags(0) & ZONE_FLAG_MANUALLY_CONFIGURED_SEGMENTS),
+            "UI-001 empty list preserves the original segment flag");
+    auto* group = editor.findChild<QPushButton*>("AddSegmentGroupButton");
+    Require(group && group->isEnabled(), "UI-001 group creation available");
+    group->click();
+    Require(remove->isEnabled(), "UI-001 empty group can be removed");
+    remove->click();
+    editor.ApplyConfiguration();
+    Require(!remove->isEnabled() && board->GetZoneSegmentCount(0) == 0
+            && (board->GetZoneFlags(0) & ZONE_FLAG_MANUALLY_CONFIGURED_SEGMENTS),
+            "UI-001 removing the final row records explicitly empty segments");
+}
+
+static void TestSegmentCancellation()
+{
+    auto board = MakeBoard(false);
+    board->ResizeZone(0, 3);
+    OpenRGBZoneEditorDialog editor(board.get(), 0);
+    QObject::connect(&editor, &QDialog::accepted, &editor, &OpenRGBZoneEditorDialog::ApplyConfiguration);
+    auto* add = editor.findChild<QPushButton*>("AddSegmentButton");
+    auto* buttons = editor.findChild<QDialogButtonBox*>("ButtonBox");
+    Require(add && buttons, "UI-002 segment editor controls");
+    add->click();
+    Require(!buttons->button(QDialogButtonBox::Ok)->isEnabled(), "UI-002 invalid segment blocks OK");
+    auto* cancel = buttons->button(QDialogButtonBox::Cancel);
+    Require(cancel->isEnabled(), "UI-002 cancel stays available with an invalid segment");
+    bool rejected = false;
+    QObject::connect(&editor, &QDialog::rejected, [&rejected]() { rejected = true; });
+    editor.accept();
+    Require(editor.result() != QDialog::Accepted, "UI-002 invalid segment cannot be accepted programmatically");
+    cancel->click();
+    Require(rejected && board->GetZoneSegmentCount(0) == 0
+            && !(board->GetZoneFlags(0) & ZONE_FLAG_MANUALLY_CONFIGURED_SEGMENTS),
+            "UI-002 cancellation discards the edit");
+}
+
 int main(int argc, char** argv)
 {
     QTemporaryDir directory;
@@ -892,6 +937,16 @@ int main(int argc, char** argv)
 
     try
     {
+        if(argc == 2 && std::strcmp(argv[1], "UI-001") == 0)
+        {
+            TestSegmentRemoval();
+            return(0);
+        }
+        if(argc == 2 && std::strcmp(argv[1], "UI-002") == 0)
+        {
+            TestSegmentCancellation();
+            return(0);
+        }
         TestHIDInitialization();
         std::puts("PASS D1/D2 Aura HID initialization and mapping");
         TestSizesAndPersistence();
@@ -904,6 +959,9 @@ int main(int argc, char** argv)
         std::puts("PASS L3 color type changes on a generic controller");
         TestLEDViewMatrixSegment();
         std::puts("PASS L6 matrix segment geometry");
+        TestSegmentRemoval();
+        TestSegmentCancellation();
+        std::puts("PASS UI-001/UI-002 segment removal and cancellation");
         Require(opened == closed, "All simulation handles have been closed");
     }
     catch(const std::exception& error)

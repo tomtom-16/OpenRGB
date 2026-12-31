@@ -45,6 +45,9 @@ public:
     void ApplyConfiguration();
     void OnSettingChanged(std::string key, nlohmann::json settings);
 
+public slots:
+    void accept() override;
+
 private slots:
     void changeEvent(QEvent *event);
     void on_SliderZoneSize_valueChanged(int value);
@@ -84,4 +87,5 @@ private:
     void AddSegmentRowInternal(QString name, unsigned int length, zone_type type, matrix_map_type matrix_map, SegmentTreeWidgetItem* new_item);
     SegmentTreeWidgetItem* AddSegmentGroupRow(QString name);
     void CheckSegmentsValidity();
+    bool SegmentsAreValid() const;
 };
