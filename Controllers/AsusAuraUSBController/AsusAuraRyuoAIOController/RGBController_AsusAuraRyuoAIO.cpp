@@ -24,9 +24,9 @@
     @comment
 \*-------------------------------------------------------------------*/
 
-RGBController_AsusAuraRyuoAIO::RGBController_AsusAuraRyuoAIO(AsusAuraRyuoAIOController *controller_ptr)
+RGBController_AsusAuraRyuoAIO::RGBController_AsusAuraRyuoAIO(std::unique_ptr<AsusAuraRyuoAIOController> controller_ptr) :
+    controller(std::move(controller_ptr))
 {
-    controller                  = controller_ptr;
     uint8_t speed               = controller->SPEED_NORMAL;
 
     name                        = controller->GetDeviceName();
@@ -129,8 +129,7 @@ RGBController_AsusAuraRyuoAIO::RGBController_AsusAuraRyuoAIO(AsusAuraRyuoAIOCont
 RGBController_AsusAuraRyuoAIO::~RGBController_AsusAuraRyuoAIO()
 {
     Shutdown();
-
-    delete controller;
+    AccessMutex.unlock();
 }
 
 void RGBController_AsusAuraRyuoAIO::SetupZones()

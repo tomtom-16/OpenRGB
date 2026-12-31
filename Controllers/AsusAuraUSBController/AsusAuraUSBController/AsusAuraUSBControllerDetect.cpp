@@ -7,9 +7,7 @@
 |   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
-#include <hidapi.h>
-#include <stdexcept>
-#include "DetectionManager.h"
+#include "AsusAuraUSBControllerDetect.h"
 #include "AsusAuraAddressableController.h"
 #include "AsusAuraMainboardController.h"
 #include "RGBController_AsusAuraUSB.h"
@@ -49,44 +47,9 @@
 \*---------------------------------------------------------*/
 #define AURA_TERMINAL_PID                           0x1889
 
-template<typename Controller, typename RGBAdapter, typename DeviceName>
-static DetectedControllers DetectAuraUSB(hid_device_info* info, DeviceName get_name)
-{
-    const unsigned int vid = info->vendor_id;
-    const unsigned int pid = info->product_id;
-
-    AuraUSBController::HIDHandle dev(hid_open_path(info->path), hid_close);
-
-    if(!dev)
-    {
-        LOG_WARNING("[AsusAuraUSB] %04X:%04X HID initialization failed: could not open interface", vid, pid);
-        return{};
-    }
-
-    try
-    {
-        std::unique_ptr<Controller> controller = std::make_unique<Controller>(std::move(dev), info->path, get_name());
-        std::unique_ptr<RGBAdapter> rgb_controller = std::make_unique<RGBAdapter>(std::move(controller), pid);
-
-        const std::string version = rgb_controller->GetVersion();
-        LOG_INFO("[AsusAuraUSB] %04X:%04X HID initialized, firmware %s, %u zones",
-                 vid, pid, version.empty() ? "unavailable" : version.c_str(),
-                 rgb_controller->GetZoneCount());
-
-        DetectedControllers detected_controllers = {rgb_controller.get()};
-        rgb_controller.release();
-        return(detected_controllers);
-    }
-    catch(const std::runtime_error& ex)
-    {
-        LOG_WARNING("[AsusAuraUSB] %04X:%04X HID initialization failed: %s", vid, pid, ex.what());
-        return{};
-    }
-}
-
 DetectedControllers DetectAsusAuraUSBTerminal(hid_device_info* info, const std::string& name)
 {
-    return(DetectAuraUSB<AuraAddressableController, RGBController_AuraUSB>(info, [&name]() { return(name); }));
+    return(DetectAuraUSB<AuraAddressableController, RGBController_AuraUSB>(info, [&name]() { return(name); }, info->product_id));
 }
 
 DetectedControllers DetectAsusAuraUSBAddressable(hid_device_info* info, const std::string& /*name*/)
@@ -95,7 +58,7 @@ DetectedControllers DetectAsusAuraUSBAddressable(hid_device_info* info, const st
     {
         DMIInfo dmi;
         return("ASUS " + dmi.getMainboard() + " Addressable");
-    }));
+    }, info->product_id));
 }
 
 DetectedControllers DetectAsusAuraUSBMotherboards(hid_device_info* info, const std::string& /*name*/)
@@ -104,7 +67,7 @@ DetectedControllers DetectAsusAuraUSBMotherboards(hid_device_info* info, const s
     {
         DMIInfo dmi;
         return("ASUS " + dmi.getMainboard());
-    }));
+    }, info->product_id));
 }
 
 DetectedControllers DetectAsusAuraUSBLiquidCoolers(hid_device_info* info, const std::string& name)
@@ -112,7 +75,7 @@ DetectedControllers DetectAsusAuraUSBLiquidCoolers(hid_device_info* info, const 
     /*-----------------------------------------------------*\
     | The ROG Strix LC III uses the mainboard protocol      |
     \*-----------------------------------------------------*/
-    return(DetectAuraUSB<AuraMainboardController, RGBController_AuraMainboard>(info, [&name]() { return(name); }));
+    return(DetectAuraUSB<AuraMainboardController, RGBController_AuraMainboard>(info, [&name]() { return(name); }, info->product_id));
 }
 
 /*---------------------------------------------------------*\

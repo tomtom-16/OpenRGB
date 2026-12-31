@@ -7,8 +7,7 @@
 |   SPDX-License-Identifier: GPL-2.0-or-later               |
 \*---------------------------------------------------------*/
 
-#include <hidapi.h>
-#include "DetectionManager.h"
+#include "AsusAuraUSBControllerDetect.h"
 #include "AsusROGStrixLCController.h"
 #include "RGBController_AsusROGStrixLC.h"
 
@@ -24,20 +23,7 @@
 
 DetectedControllers DetectAsusAuraUSBROGStrixLC(hid_device_info* info, const std::string& name)
 {
-    DetectedControllers detected_controllers;
-    hid_device*         dev;
-
-    dev = hid_open_path(info->path);
-
-    if(dev)
-    {
-        AsusROGStrixLCController*     controller     = new AsusROGStrixLCController(dev, info->path, name);
-        RGBController_AsusROGStrixLC* rgb_controller = new RGBController_AsusROGStrixLC(controller);
-
-        detected_controllers.push_back(rgb_controller);
-    }
-
-    return(detected_controllers);
+    return(DetectAuraUSB<AsusROGStrixLCController, RGBController_AsusROGStrixLC>(info, [&name]() { return(name); }));
 }
 
 /*---------------------------------------------------------*\
