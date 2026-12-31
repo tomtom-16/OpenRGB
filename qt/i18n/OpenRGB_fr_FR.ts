@@ -1665,6 +1665,38 @@
         <translation>Type de zone:</translation>
     </message>
     <message>
+        <source>Zone Type (*):</source>
+        <translation>Type de zone (*) :</translation>
+    </message>
+    <message>
+        <source>Single</source>
+        <translation>Unique</translation>
+    </message>
+    <message>
+        <source>Linear</source>
+        <translation>Linéaire</translation>
+    </message>
+    <message>
+        <source>Matrix</source>
+        <translation>Matrice</translation>
+    </message>
+    <message>
+        <source>Linear Loop</source>
+        <translation>Linéaire en boucle</translation>
+    </message>
+    <message>
+        <source>Matrix Loop X</source>
+        <translation>Matrice en boucle sur X</translation>
+    </message>
+    <message>
+        <source>Matrix Loop Y</source>
+        <translation>Matrice en boucle sur Y</translation>
+    </message>
+    <message>
+        <source>Segmented</source>
+        <translation>Segmenté</translation>
+    </message>
+    <message>
         <location filename="../OpenRGBZoneEditorDialog/OpenRGBZoneEditorDialog.ui" line="176"/>
         <source>Zone Matrix Map:</source>
         <translation>Carte de la matrice de zone:</translation>
