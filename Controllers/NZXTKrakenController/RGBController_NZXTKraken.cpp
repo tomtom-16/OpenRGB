@@ -23,7 +23,7 @@
     @comment
 \*-------------------------------------------------------------------*/
 
-RGBController_NZXTKraken::RGBController_NZXTKraken(NZXTKrakenController* controller_ptr)
+RGBController_NZXTKraken::RGBController_NZXTKraken(NZXTKrakenController* controller_ptr, bool supports_zone_modes)
 {
     controller                  = controller_ptr;
 
@@ -198,6 +198,18 @@ RGBController_NZXTKraken::RGBController_NZXTKraken(NZXTKrakenController* control
     };
 
     SetupZones();
+
+    if(supports_zone_modes)
+    {
+        for(const mode& device_mode : modes)
+        {
+            if(logo_modes.count(device_mode.value) != 0)
+            {
+                zones[0].modes.push_back(device_mode);
+            }
+        }
+        zones[1].modes = modes;
+    }
 }
 
 RGBController_NZXTKraken::~RGBController_NZXTKraken()
@@ -311,36 +323,53 @@ void RGBController_NZXTKraken::UpdateChannel(NZXTKrakenChannel_t channel, int zo
     }
 }
 
+bool RGBController_NZXTKraken::HasIndependentZoneModes() const
+{
+    return zones[0].active_mode >= 0 || zones[1].active_mode >= 0;
+}
+
+const mode& RGBController_NZXTKraken::GetChannelMode(int zone) const
+{
+    const int zone_mode = zones[zone].active_mode;
+    if(zone_mode >= 0 && zone_mode < (int)zones[zone].modes.size())
+    {
+        return zones[zone].modes[zone_mode];
+    }
+
+    const mode& device_mode = modes[active_mode];
+    if(zone == 0 && logo_modes.count(device_mode.value) == 0)
+    {
+        return modes[default_mode];
+    }
+    return device_mode;
+}
+
 void RGBController_NZXTKraken::DeviceUpdateLEDs()
 {
-    if(logo_modes.find(modes[active_mode].value) == logo_modes.end())
+    if(HasIndependentZoneModes())
     {
-        UpdateChannel(NZXT_KRAKEN_CHANNEL_LOGO, 0, modes[default_mode]);
-        UpdateChannel(NZXT_KRAKEN_CHANNEL_RING, 1, modes[active_mode]);
+        DeviceUpdateZoneLEDs(0);
+        DeviceUpdateZoneLEDs(1);
     }
     else
     {
-        UpdateChannel(NZXT_KRAKEN_CHANNEL_SYNC, -1, modes[active_mode]);
+        DeviceUpdateMode();
     }
 }
 
 void RGBController_NZXTKraken::DeviceUpdateZoneLEDs(int zone)
 {
-    NZXTKrakenChannel_t channel;
-    mode channel_mode = modes[active_mode];
-    if(zone == 0)
+    if(zone < 0 || zone >= (int)zones.size())
     {
-        channel = NZXT_KRAKEN_CHANNEL_LOGO;
-        if(logo_modes.find(modes[active_mode].value) == logo_modes.end())
-        {
-            channel_mode = modes[default_mode];
-        }
+        return;
     }
-    else
+
+    const mode& channel_mode = GetChannelMode(zone);
+    if(!HasIndependentZoneModes() || channel_mode.color_mode == MODE_COLORS_PER_LED)
     {
-        channel = NZXT_KRAKEN_CHANNEL_RING;
+        const NZXTKrakenChannel_t channel = zone == 0 ? NZXT_KRAKEN_CHANNEL_LOGO : NZXT_KRAKEN_CHANNEL_RING;
+        UpdateChannel(channel, zone, channel_mode);
     }
-    UpdateChannel(channel, zone, channel_mode);
 }
 
 void RGBController_NZXTKraken::DeviceUpdateSingleLED(int led)
@@ -351,5 +380,31 @@ void RGBController_NZXTKraken::DeviceUpdateSingleLED(int led)
 
 void RGBController_NZXTKraken::DeviceUpdateMode()
 {
-    DeviceUpdateLEDs();
+    if(!HasIndependentZoneModes() && logo_modes.count(modes[active_mode].value) != 0)
+    {
+        UpdateChannel(NZXT_KRAKEN_CHANNEL_SYNC, -1, modes[active_mode]);
+    }
+    else
+    {
+        UpdateChannel(NZXT_KRAKEN_CHANNEL_LOGO, 0, GetChannelMode(0));
+        UpdateChannel(NZXT_KRAKEN_CHANNEL_RING, 1, GetChannelMode(1));
+    }
+}
+
+void RGBController_NZXTKraken::DeviceUpdateZoneMode(int zone)
+{
+    if(zone < 0 || zone >= (int)zones.size() || zones[zone].modes.empty())
+    {
+        return;
+    }
+
+    if(HasIndependentZoneModes())
+    {
+        const NZXTKrakenChannel_t channel = zone == 0 ? NZXT_KRAKEN_CHANNEL_LOGO : NZXT_KRAKEN_CHANNEL_RING;
+        UpdateChannel(channel, zone, GetChannelMode(zone));
+    }
+    else
+    {
+        DeviceUpdateMode();
+    }
 }

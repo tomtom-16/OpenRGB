@@ -18,7 +18,7 @@
 class RGBController_NZXTKraken : public RGBController
 {
 public:
-    RGBController_NZXTKraken(NZXTKrakenController* controller_ptr);
+    RGBController_NZXTKraken(NZXTKrakenController* controller_ptr, bool supports_zone_modes);
     ~RGBController_NZXTKraken();
 
     void        SetupZones();
@@ -28,8 +28,12 @@ public:
     void        DeviceUpdateSingleLED(int led);
 
     void        DeviceUpdateMode();
+    void        DeviceUpdateZoneMode(int zone) override;
 
 private:
+    bool HasIndependentZoneModes() const;
+    const mode& GetChannelMode(int zone) const;
+
     std::vector<std::vector<RGBColor>> GetColors
         (
         int zone,

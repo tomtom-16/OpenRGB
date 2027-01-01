@@ -28,7 +28,7 @@ DetectedControllers DetectNZXTKrakenControllers(hid_device_info* info, const std
     if(dev)
     {
         NZXTKrakenController*     controller     = new NZXTKrakenController(dev, info->path, name);
-        RGBController_NZXTKraken* rgb_controller = new RGBController_NZXTKraken(controller);
+        RGBController_NZXTKraken* rgb_controller = new RGBController_NZXTKraken(controller, info->product_id == NZXT_KRAKEN_X2_PID);
 
         detected_controllers.push_back(rgb_controller);
     }
